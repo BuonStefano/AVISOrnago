@@ -86,6 +86,7 @@ class data {
 		})
 	}
 	query(sql) {
+		alasql.lastQuery = sql
 		return( alasql(sql) )
 	}
 }

@@ -14,6 +14,7 @@
 	<script type='text/javascript' src='./lib/w2ui.es6.min.js?globals'></script>
 	<!-- alasql -->
 	<script src="https://cdn.jsdelivr.net/npm/alasql"></script>
+	<script src="./lib/alasql.extend.js"></script>
 	<!-- local lib -->
 	<script src="./lib/grid.js"></script>
 	<script src="./lib/excelToDate.js"></script>
@@ -21,155 +22,17 @@
 	<script src="./lib/class.data"></script>
 	<script src="./lib/detectStruttura.js"></script>
 	<script src="./lib/importWorkbook.js"></script>
+	<script src="./lib/escape.js"></script>
 	<style>
 		body { font-family: system-ui, sans-serif; margin: 2rem auto; padding: 0 1rem; }
 		#stato { margin-top: 1rem; color: #555; }
 	</style>
 </head>
 <body>
-<h1>Excel → JSON (1.0)</h1>
-<input type="file" id="file" accept=".xls,.xlsx">
-<p id="stato">Seleziona un file .xls o .xlsx. Il risultato appare nella console (F12).</p>
-
 <script>
 const input = document.getElementById('file');
 const stato = document.getElementById('stato');
 const dataSet = new data()
-
-/**
- * Detect file type and translate into json object
- */
-function detectDataset(result) {
-	const data = {
-		'type' : null,
-		'records' : {}
-	}
-	/**
-	 * Donatori con dettaglio e date
-	 */
-	if (result[0]['Cognome'] && result[0]['Gruppo'] && result[0]['N° don.'] && result[0]['N° don. (anno corr)'] && result[0]['N° don. (anno prec)']) {
-		data.type = "donatori.annotazioni"
-		let lastRowNum = 0;
-		Object.keys(result).forEach(function(rowNum) {
-			result[rowNum].note = []
-			if (result[rowNum]['Tessera'] != "") {
-				data.records[rowNum] = result[rowNum]
-				lastRowNum = rowNum
-			} else {
-				result[lastRowNum].note = [ ...result[lastRowNum].note, ...(result[rowNum]['Cognome'].split("\r\n")) ]
-			}
-		})
-	/**
-	 * Donatori anagrafica
-	 */
-	} else if (result[0]['__EMPTY'] == "Cognome" && result[0]["__EMPTY_1"] == "Nome") {
-		data.type = "donatori.anagrafica"
-		const keys = Object.values(result.shift());
-		Object.keys(result).forEach(function(rowNum) {
-			let values = Object.values(result[rowNum]);
-			values = Object.fromEntries(keys.map((key, index) => [key, values[index]]));
-			values['Data dimissione'] = excelToDate(values['Data dimissione'])
-			values['Data nascita'] = excelToDate(values['Data nasc.'])
-			values['Data ultima donazione'] = excelToDate(values['Data ultima donazione'])
-			values['Tessera'] = values['Tesserino']
-			values['Donazioni totale'] = values['Tot. don.']
-			values['Donazioni validate'] = values['Tot. validate']
-			values['Donazioni non validate'] = values['Tot. non validate']
-			values['Donazioni annullate'] = values['Tot. annullate']
-			values['Donazioni pregresse'] = values['Tot. pregresse']
-			values['Nome proprio'] = (values['Telefono lavoro'] ? values['Telefono lavoro'] : values['Nome'])
-			values['Sospeso'] = "N"
-			delete values['Data nasc.']
-			delete values['Tesserino']
-			delete values['Tot. don.']
-			delete values['Tot. non validate']
-			delete values['Tot. annullate']
-			delete values['Tot. pregresse']
-			delete values['Telefono lavoro']
-			data.records[ values['Codice fiscale'] ] = values
-		})
-	/**
-	 * Donatori sospesi
-	 */
-	} else if (result[0]['Cognome'] && result[0]['Gruppo'] && result[0]['Note sospensione'] && result[0]['Note generali']) {
-		data.type = "donatori.sospensioni"
-		Object.keys(result).forEach(function(rowNum) {
-			const record = result[rowNum]
-			delete record['__EMPTY']
-			delete record['__EMPTY_1']
-			delete record['__EMPTY_2']
-			delete record['__EMPTY_3']
-			record['Data inizio'] = excelToDate(record['Data inizio'])
-			record['Data fine'] = excelToDate(record['Data fine'])
-			record['Data fine prevista'] = excelToDate(record['Data fine prevista'])
-			data.records[rowNum] = record;
-		})
-	/**
-	 * Elenco donazioni
-	 */
-	} else if (result[0]['__EMPTY_1'] == "Annull." && result[0]["__EMPTY_2"] == "Annull. Sez.") {
-		data.type = "donazioni"
-		const keys = Object.values(result.shift());
-		let struttura = ""
-		Object.keys(result).forEach(function(rowNum) {
-			const values = Object.values(result[rowNum]);
-			const record = Object.fromEntries(keys.map((key, index) => [key, values[index]]));
-			if (record['Cognome'] == "Cognome" && record['Nome'] == "Nome") return(true)
-			//-- if (record['Cognome'] == "") struttura = detectStruttura(record['N° tessera'])
-			if (!record['Data']) return(true)
-			record['Struttura'] = struttura
-			record['Data'] = excelToDate(record['Data']);
-			record['Data nascita'] = excelToDate(record['Nascita']);
-			delete(record['Nascita'])
-			if (record['Annull.'] == "Annull." && record['Annull. Sez.'] == "Annull. Sez.") return(true)
-			data.records[rowNum] = record
-		})
-	/**
-	 * Elenco prenotazioni UdR
-	 */
-	} else if (result[0]['__EMPTY_1'] == "Sezione" && result[0]["__EMPTY_2"] == "Cognome/Nome") {
-		data.type = "prenotazioni"
-		const keys = Object.values(result.shift());
-		let struttura = null;
-		Object.keys(result).forEach(function(rowNum) {
-			const values = Object.values(result[rowNum]);
-			const record = Object.fromEntries(keys.map((key, index) => [key, values[index]]));
-			if (record['Orario'] == "Orario" && record['Tessera'] == "Tessera") return(true)
-			if (record['Tessera'].search(/BUSNAGO/) >= 0) {
-				struttura = "UDR BUSNAGO"
-				return(true)
-			}
-			record['Orario'] = excelToDate(record['Orario'])
-			data.records[rowNum] = record
-		})
-		Object.values(data.records).forEach(function(rec) {
-			rec['Struttura'] = struttura
-		})
-	} else {
-		console.log(result)
-	}
-	return(data)
-}
-
-input.addEventListener('change', (e) => {
-	const file = e.target.files[0];
-	if (!file) return;
-	const reader = new FileReader();
-	reader.onload = (ev) => {
-		try {
-			const workbook = XLSX.read(ev.target.result, { type: 'array' });
-			importWorkbook(workbook);
-			stato.textContent = `Lettura completata.`;
-		} catch (err) {
-			console.error('Errore nella lettura del file:', err);
-			stato.textContent = 'Errore nella lettura del file.';
-		}
-	};
-	reader.onerror = () => {
-		stato.textContent = 'Impossibile leggere il file.';
-	};
-	reader.readAsArrayBuffer(file);
-});
 
 $(function() {
 	console.log('read xls files')
@@ -177,19 +40,29 @@ $(function() {
 		url: 'php/scanXlsFiles.php',
 		dataType: 'json'
 	}).done(function(files) {
-		console.log(files)
 		const fileNames = Object.keys(files);
 		let imported = 0;
 		let failed = 0;
-
+		const dataSet = {}
 		fileNames.forEach(function(fileName) {
 			try {
+				console.log(`Lettura di ${fileName}...`);
 				const workbook = XLSX.read(files[fileName], { type: 'base64' });
 				const data = importWorkbook(workbook);
 				if (data.type == null) {
 					console.warn(`Formato non riconosciuto: ${fileName}`);
 					failed++;
 				} else {
+					if (data.type == "donatori.anagrafica") {
+						dataSet[data.type] = data.records
+					} else if (data.type == "donatori.annotazioni")	{
+						dataSet[data.type] = data.records
+					} else if (data.type == "donatori.sospensioni")	{
+						dataSet[data.type] = data.records
+					} else {
+						if (!dataSet[data.type]) dataSet[data.type] = []
+						dataSet[data.type] = [...dataSet[data.type], ...Object.values(data.records)];
+					}
 					imported++;
 				}
 			} catch (err) {
@@ -197,43 +70,87 @@ $(function() {
 				failed++;
 			}
 		});
-
-		stato.textContent = `${imported} file Excel letti${failed ? `, ${failed} non riusciti` : ''}.`;
+		console.log('dataSet', dataSet)
+		/**
+		 * Prepare table 'donatori' with all the data from 'donatori.anagrafica'
+		 */
+		if (dataSet['donatori.anagrafica']) {
+			alasql(
+				"CREATE TABLE donatori (" +
+					"`Cap` STRING, " +
+					"`Codice fiscale` STRING PRIMARY KEY, " +
+					"`Cognome` STRING, " +
+					"`Comune` STRING, " +
+					"`Data dimissione` DATE, " +
+					"`Data nascita` DATE, " +
+					"`Data ultima donazione` DATE, " +
+					"`Donazioni annullate` NUMBER, " +
+					"`Donazioni non validate` NUMBER, " +
+					"`Donazioni pregresse` NUMBER, " +
+					"`Donazioni totale` NUMBER, " +
+					"`Donazioni validate` NUMBER, " +
+					"`EMail` STRING, " +
+					"`Nome` STRING, " +
+					"`Nome proprio` STRING, " +
+					"`Provincia` STRING, " +
+					"`Sesso` STRING, " +
+					"`Sospeso` BOOLEAN, " +
+					"`Stato associativo` STRING, " +
+					"`Telefono casa` STRING, " +
+					"`Telefono portatile` STRING, " +
+					"`Tessera` STRING, " +
+					"`Tessera sanitaria` STRING, " +
+					"`Tipo dimissione` STRING, " +
+					"`Tipo ultima donazione` STRING, " +
+					"`Tot. validate` NUMBER, " +
+					"`Via` STRING " +
+				")"
+			);
+			alasql("CREATE INDEX idx on `donatori` (`Cognome`, `Nome`, `Tessera`)")
+			let sql = "INSERT INTO donatori (`Cap`, `Codice fiscale`, `Cognome`, `Comune`, `Data dimissione`, `Data nascita`, `Data ultima donazione`, `Donazioni annullate`, `Donazioni non validate`, `Donazioni pregresse`, `Donazioni totale`, `Donazioni validate`, `EMail`, `Nome`, `Nome proprio`, `Provincia`, `Sesso`, `Sospeso`, `Stato associativo`, `Telefono casa`, `Telefono portatile`, `Tessera`, `Tessera sanitaria`, `Tipo dimissione`, `Tipo ultima donazione`, `Tot. validate`, `Via`) VALUES ";
+			Object.values(dataSet['donatori.anagrafica']).forEach(function(rec, index) {
+				//-- console.log('rec', rec)
+				if (index > 0) sql += ", ";
+				sql += "('" + escape(rec['Cap']) + "', '" + escape(rec['Codice fiscale']) + "', '" + escape(rec['Cognome']) + "', '" + escape(rec['Comune']) + "', '" + escape(rec['Data dimissione']) + "', '" + escape(rec['Data nascita']) + "', '" + escape(rec['Data ultima donazione']) + "', " + rec['Donazioni annullate'] + ", " + rec['Donazioni non validate'] + ", " + rec['Donazioni pregresse'] + ", " + rec['Donazioni totale'] + ", " + rec['Donazioni validate'] + ", '" + escape(rec['EMail']) + "', '" + escape(rec['Nome']) + "', '" + escape(rec['Nome proprio']) + "', '" + escape(rec['Provincia']) + "', '" + escape(rec['Sesso']) + "', " + (rec['Sospeso'] ? 1 : 0) + ", '" + escape(rec['Stato associativo']) + "', '" + escape(rec['Telefono casa']) + "', '" + escape(rec['Telefono portatile']) + "', '" + escape(rec['Tessera']) + "', '" + escape(rec['Tessera sanitaria']) + "', '" + escape(rec['Tipo dimissione']) + "', '" + escape(rec['Tipo ultima donazione']) + "', " + rec['Tot. validate'] 	+ ", '"	+ escape(rec['Via']) + "')";
+			})
+			alasql(sql)
+			const donatori = alasql(
+				"SELECT ROW_NUMBER() OVER () AS recid, " +
+				"d.`Cognome`, d.`Nome`, d.`Tessera`, d.`Stato associativo`, formatDate(d.`Data nascita`) AS `Data nascita`, " +
+				"d.`Via`, d.`Comune`, d.`Cap`, d.`Provincia`, " +
+				"d.`Telefono portatile`, d.`EMail`, formatDate(d.`Data dimissione`) AS `Data dimissione`, d.`Tipo dimissione`, " +
+				"d.`Donazioni totale`, formatDate(d.`Data ultima donazione`) AS `Data ultima donazione`, d.`Tipo ultima donazione` " +
+				"FROM `donatori` AS d "
+			);
+			console.log(alasql)
+			const grid = new w2grid({
+				name: 'gridDonatori',
+				show: {
+					toolbar: true,
+					selectColumn: true
+				},
+				box: '#gridDonatori',
+				multiSearch:false,
+				records: donatori
+			})
+			grid.setSearches()
+			grid.setColumns(10)
+			grid.autoAdjustColumnsWidth()
+			grid.toolbarButton()
+			grid.refresh()
+		}
+		/**
+		 * Prepare table 'donazioni' with all the data from 'donazioni'
+		 */
+		if (dataSet['prenotazioni']) {
+		
+		}
 	}).fail(function(xhr, status, error) {
 		console.error('Impossibile caricare i file Excel:', status, error);
 		stato.textContent = 'Impossibile caricare i file Excel dal server.';
 	});
-	return(false)
-
-	dataSet.read();
-	const donatori = dataSet.query(
-		"SELECT ROW_NUMBER() OVER () AS recid, d.*, s.*, dn.* " +
-		"FROM `donatori` AS d " +
-		"LEFT JOIN `sospensioni` AS s ON d.`Codice fiscale` = s.`Codice fiscale` " +
-		"LEFT JOIN `donazioni` AS dn ON d.`Codice fiscale` = dn.`Codice fiscale` " +
-		"AND dn.`Data` = (" +
-		"	SELECT MAX(d2.`Data`) " +
-		"	FROM `donazioni` AS d2 " +
-		"	WHERE d2.`Codice fiscale` = d.`Codice fiscale`" +
-		")"
-	);
-	const grid = new w2grid({
-		name: 'gridDonatori',
-		show: {
-			toolbar: true,
-			selectColumn: true
-		},
-		box: '#gridDonatori',
-		multiSearch:false,
-		records: donatori
-	})
-	grid.setSearches()
-	grid.setColumns(10)
-	grid.autoAdjustColumnsWidth()
-	grid.toolbarButton()
-	grid.refresh()
 })
 </script>
-<div id='gridDonatori' style='height:1000px'></div>
+<div id='gridDonatori' style='height:500px'></div>
 </body>
 </html>

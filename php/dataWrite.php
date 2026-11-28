@@ -18,7 +18,6 @@ if ($_POST['type'] == "prenotazioni" && file_exists($fileName)) {
 		$output[$key] = $rec;
 	}
 	ksort($output);
-	print_r($output);
 	$records = array_values($output);
 }
 
