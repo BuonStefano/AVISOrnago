@@ -11,14 +11,18 @@
 	<!-- w2ui -->
 	<link rel="stylesheet" type="text/css" href="https://cdn.jsdelivr.net/gh/vitmalina/w2ui@master/dist/w2ui.min.css">
 	<script type='text/javascript' src='./lib/w2ui.es6.min.js?globals'></script>
+	<!-- excel-js -->
+	<script type='text/javascript' src='https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.3.0/exceljs.min.js'></script>
 	<!-- alasql -->
 	<script src="https://cdn.jsdelivr.net/npm/alasql"></script>
+	<script src="./lib/alasql.extend.js"></script>
 	<!-- local lib -->
 	<script src="./lib/grid.js"></script>
 	<script src="./lib/excelToDate.js"></script>
 	<script src="./lib/saveObjectToFile.js"></script>
 	<script src="./lib/class.data"></script>
 	<script src="./lib/detectStruttura.js"></script>
+	<script src="./lib/detectDataset.js"></script>
 	<style>
 		body { font-family: system-ui, sans-serif; margin: 2rem auto; padding: 0 1rem; }
 		#stato { margin-top: 1rem; color: #555; }
@@ -33,120 +37,6 @@
 const input = document.getElementById('file');
 const stato = document.getElementById('stato');
 const dataSet = new data()
-/**
- * Detect file type and translate into json object
- */
-function detectDataset(result) {
-	const data = {
-		'type' : null,
-		'records' : {}
-	}
-	/**
-	 * Donatori con dettaglio e date
-	 */
-	if (result[0]['Cognome'] && result[0]['Gruppo'] && result[0]['N° don.'] && result[0]['N° don. (anno corr)'] && result[0]['N° don. (anno prec)']) {
-		data.type = "donatori.annotazioni"
-		let lastRowNum = 0;
-		Object.keys(result).forEach(function(rowNum) {
-			result[rowNum].note = []
-			if (result[rowNum]['Tessera'] != "") {
-				data.records[rowNum] = result[rowNum]
-				lastRowNum = rowNum
-			} else {
-				result[lastRowNum].note = [ ...result[lastRowNum].note, ...(result[rowNum]['Cognome'].split("\r\n")) ]
-			}
-		})
-	/**
-	 * Donatori anagrafica
-	 */
-	} else if (result[0]['__EMPTY'] == "Cognome" && result[0]["__EMPTY_1"] == "Nome") {
-		data.type = "donatori.anagrafica"
-		const keys = Object.values(result.shift());
-		Object.keys(result).forEach(function(rowNum) {
-			let values = Object.values(result[rowNum]);
-			values = Object.fromEntries(keys.map((key, index) => [key, values[index]]));
-			values['Data dimissione'] = excelToDate(values['Data dimissione'])
-			values['Data nascita'] = excelToDate(values['Data nasc.'])
-			values['Data ultima donazione'] = excelToDate(values['Data ultima donazione'])
-			values['Tessera'] = values['Tesserino']
-			values['Donazioni totale'] = values['Tot. don.']
-			values['Donazioni validate'] = values['Tot. validate']
-			values['Donazioni non validate'] = values['Tot. non validate']
-			values['Donazioni annullate'] = values['Tot. annullate']
-			values['Donazioni pregresse'] = values['Tot. pregresse']
-			values['Nome proprio'] = (values['Telefono lavoro'] ? values['Telefono lavoro'] : values['Nome'])
-			values['Sospeso'] = "N"
-			delete values['Data nasc.']
-			delete values['Tesserino']
-			delete values['Tot. don.']
-			delete values['Tot. non validate']
-			delete values['Tot. annullate']
-			delete values['Tot. pregresse']
-			delete values['Telefono lavoro']
-			data.records[ values['Codice fiscale'] ] = values
-		})
-	/**
-	 * Donatori sospesi
-	 */
-	} else if (result[0]['Cognome'] && result[0]['Gruppo'] && result[0]['Note sospensione'] && result[0]['Note generali']) {
-		data.type = "donatori.sospensioni"
-		Object.keys(result).forEach(function(rowNum) {
-			const record = result[rowNum]
-			delete record['__EMPTY']
-			delete record['__EMPTY_1']
-			delete record['__EMPTY_2']
-			delete record['__EMPTY_3']
-			record['Data inizio'] = excelToDate(record['Data inizio'])
-			record['Data fine'] = excelToDate(record['Data fine'])
-			record['Data fine prevista'] = excelToDate(record['Data fine prevista'])
-			data.records[rowNum] = record;
-		})
-	/**
-	 * Elenco donazioni
-	 */
-	} else if (result[0]['__EMPTY_1'] == "Annull." && result[0]["__EMPTY_2"] == "Annull. Sez.") {
-		data.type = "donazioni"
-		const keys = Object.values(result.shift());
-		let struttura = ""
-		Object.keys(result).forEach(function(rowNum) {
-			const values = Object.values(result[rowNum]);
-			const record = Object.fromEntries(keys.map((key, index) => [key, values[index]]));
-			if (record['Cognome'] == "Cognome" && record['Nome'] == "Nome") return(true)
-			//-- if (record['Cognome'] == "") struttura = detectStruttura(record['N° tessera'])
-			if (!record['Data']) return(true)
-			record['Struttura'] = struttura
-			record['Data'] = excelToDate(record['Data']);
-			record['Data nascita'] = excelToDate(record['Nascita']);
-			delete(record['Nascita'])
-			if (record['Annull.'] == "Annull." && record['Annull. Sez.'] == "Annull. Sez.") return(true)
-			data.records[rowNum] = record
-		})
-	/**
-	 * Elenco prenotazioni UdR
-	 */
-	} else if (result[0]['__EMPTY_1'] == "Sezione" && result[0]["__EMPTY_2"] == "Cognome/Nome") {
-		data.type = "prenotazioni"
-		const keys = Object.values(result.shift());
-		let struttura = null;
-		Object.keys(result).forEach(function(rowNum) {
-			const values = Object.values(result[rowNum]);
-			const record = Object.fromEntries(keys.map((key, index) => [key, values[index]]));
-			if (record['Orario'] == "Orario" && record['Tessera'] == "Tessera") return(true)
-			if (record['Tessera'].search(/BUSNAGO/) >= 0) {
-				struttura = "UDR BUSNAGO"
-				return(true)
-			}
-			record['Orario'] = excelToDate(record['Orario'])
-			data.records[rowNum] = record
-		})
-		Object.values(data.records).forEach(function(rec) {
-			rec['Struttura'] = struttura
-		})
-	} else {
-		console.log(result)
-	}
-	return(data)
-}
 
 input.addEventListener('change', (e) => {
 	const file = e.target.files[0];
@@ -173,19 +63,36 @@ input.addEventListener('change', (e) => {
 	reader.readAsArrayBuffer(file);
 });
 
+
 $(function() {
 	dataSet.read();
+	/*
 	const donatori = dataSet.query(
-		"SELECT ROW_NUMBER() OVER () AS recid, d.*, s.*, dn.* " +
+		"SELECT ROW_NUMBER() OVER () AS recid, " +
+		"d.`Tessera`, d.`Cognome`, d.`Nome`, d.`Nome proprio`, d.`Sesso`, d.`Codice fiscale`, formatDate(d.`Data nascita`, {day:'numeric', month:'numeric', year:'numeric' }) `Data nascita`, " +
+		"d.`Stato associativo`, d.`Gruppo`, d.`Fattore RH`, " +
+		"d.`Donazioni totale`, " +
+		"d.`Via`, d.`Frazione`, d.`Cap`, d.`Comune`, d.`Provincia`, " +
+		"formatDate(d.`Data ultima donazione`, { weekday:'long', day:'numeric', month:'long', year:'numeric' }) `Data ultima donazione`, d.`Tipo ultima donazione`, " +
+		"formatDate(d.`Data dimissione`, {day:'numeric', month:'numeric', year:'numeric' }) `Data dimissione`, d.`Tipo dimissione`, " +
+		"d.`Telefono casa`, d.`Telefono portatile`, d.`EMail`, " +
+		"IF(s.`Codice fiscale` IS NOT NULL, 'Si', 'No') `Sospeso`," +
+		"COALESCE(formatDate(s.`Data fine`), '') `Data fine sospensione`," +
+		"COALESCE(formatDate(s.`Data fine prevista`), '') `Data fine sospensione`," +
+		"COALESCE(formatDate(s.`Note sospensione`), '') `Note sospensione`" +
 		"FROM `donatori` AS d " +
 		"LEFT JOIN `sospensioni` AS s ON d.`Codice fiscale` = s.`Codice fiscale` " +
-		"LEFT JOIN `donazioni` AS dn ON d.`Codice fiscale` = dn.`Codice fiscale` " +
-		"AND dn.`Data` = (" +
-		"	SELECT MAX(d2.`Data`) " +
-		"	FROM `donazioni` AS d2 " +
-		"	WHERE d2.`Codice fiscale` = d.`Codice fiscale`" +
-		")"
+		"ORDER BY d.`Cognome`, d.`Nome`, d.`Tessera`"
 	);
+	*/
+	const donatori = dataSet.query(
+		"SELECT ROW_NUMBER() OVER () AS recid, * from calendario"
+	)
+	/*
+	const donatori = dataSet.query(
+		"SELECT ROW_NUMBER() OVER () AS recid, * FROM `sospensioni`"
+	)
+	 */
 	const grid = new w2grid({
 		name: 'gridDonatori',
 		show: {
@@ -193,16 +100,21 @@ $(function() {
 			selectColumn: true
 		},
 		box: '#gridDonatori',
-		multiSearch:false,
 		records: donatori
 	})
+	grid.setColumns()
 	grid.setSearches()
-	grid.setColumns(10)
 	grid.autoAdjustColumnsWidth()
 	grid.toolbarButton()
 	grid.refresh()
+	/*
+	let fieldList = ""
+	Object.values(grid.columns).forEach(function(col) {
+		fieldList += col.field + ","
+	})
+	*/
 })
 </script>
-<div id='gridDonatori' style='height:1000px'></div>
+<div id='gridDonatori' style='height:500px'></div>
 </body>
 </html>

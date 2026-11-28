@@ -24,7 +24,7 @@ class data {
 					})
 					alasql('CREATE TABLE sospensioni');
 					alasql.tables.sospensioni.data = Object.values(sospensioni);
-				} else {
+				} else if (data[fileName].type == "donazioni") {
 					const donazioni = {}
 					Object.values(data[fileName].records).forEach(function(rec) {
 						const donatore = self.query("select * from donatori where Cognome = '" + rec['Cognome'].replace(/'/g, "\\'") + "' and Nome = '" + rec['Nome'].replace(/'/g, "\\'") + "' and Tessera = '" + rec['N° tessera'].replace(/'/g, "\\'") + "'");
@@ -47,6 +47,26 @@ class data {
 					 */
 					alasql('CREATE TABLE donazioni');
 					alasql.tables.donazioni.data = Object.values(donazioni);
+				} else if (data[fileName].type == "prenotazioni") {
+					alasql(
+						"CREATE TABLE calendario (" +
+							"`data` DATE," +
+							"`ora` TIME," +
+							"`evento` STRING," + 
+							"`tipo` STRING," + 
+							"`struttura` STRING," +
+							"`codice fiscale` STRING," +
+							"`json` JSON," +
+							"PRIMARY KEY (`data`,`ora`,`evento`,`tipo`,`struttura`)" +
+						")"
+					);
+					let sql = "INSERT IGNORE INTO calendario (`data`,`ora`,`evento`,`tipo`,`struttura`,`codice fiscale`,`json`) values "
+					Object.values(data[fileName].records).forEach(function(rec) {
+						console.log(rec)
+						const dateTime = rec['Orario'].split(/[T|Z]/)
+						sql += "('" + dateTime[0] + "','" + dateTime[1] + "','PRENOTAZIONE','" + rec['Tipo'] + "','" + rec['Struttura'] + "','" + (rec['Codice fiscale'] ? rec['Codice fiscale'] : rec['Sezione'].replace("'","\\'") ) + "',''),"
+					})
+					alasql(sql.replace(/,+$/, ""));
 				}
 			})
 		})
