@@ -1,0 +1,7 @@
+class aladb {
+	lastQuery = ""
+	query(sql) {
+		this.lastQuery = sql
+		return(alasql(sql))
+	}
+}
