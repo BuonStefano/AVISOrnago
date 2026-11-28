@@ -1,7 +1,4 @@
-<?php include_once("config.php"); 
-print_r($config); 
-die();
-?>
+<?php include_once("config.php"); ?>
 <!DOCTYPE html>
 <html lang="it">
 <head>
@@ -23,6 +20,7 @@ die();
 	<script src="./lib/saveObjectToFile.js"></script>
 	<script src="./lib/class.data"></script>
 	<script src="./lib/detectStruttura.js"></script>
+	<script src="./lib/importWorkbook.js"></script>
 	<style>
 		body { font-family: system-ui, sans-serif; margin: 2rem auto; padding: 0 1rem; }
 		#stato { margin-top: 1rem; color: #555; }
@@ -37,6 +35,7 @@ die();
 const input = document.getElementById('file');
 const stato = document.getElementById('stato');
 const dataSet = new data()
+
 /**
  * Detect file type and translate into json object
  */
@@ -159,12 +158,7 @@ input.addEventListener('change', (e) => {
 	reader.onload = (ev) => {
 		try {
 			const workbook = XLSX.read(ev.target.result, { type: 'array' });
-			const sheetName = workbook.SheetNames[0];
-			const result = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], {
-				defval: ''
-			});
-			const data = detectDataset(result)
-			if (data.type != null) dataSet.write(data)
+			importWorkbook(workbook);
 			stato.textContent = `Lettura completata.`;
 		} catch (err) {
 			console.error('Errore nella lettura del file:', err);
@@ -178,6 +172,39 @@ input.addEventListener('change', (e) => {
 });
 
 $(function() {
+	console.log('read xls files')
+	$.ajax({
+		url: 'php/scanXlsFiles.php',
+		dataType: 'json'
+	}).done(function(files) {
+		console.log(files)
+		const fileNames = Object.keys(files);
+		let imported = 0;
+		let failed = 0;
+
+		fileNames.forEach(function(fileName) {
+			try {
+				const workbook = XLSX.read(files[fileName], { type: 'base64' });
+				const data = importWorkbook(workbook);
+				if (data.type == null) {
+					console.warn(`Formato non riconosciuto: ${fileName}`);
+					failed++;
+				} else {
+					imported++;
+				}
+			} catch (err) {
+				console.error(`Errore nella lettura di ${fileName}:`, err);
+				failed++;
+			}
+		});
+
+		stato.textContent = `${imported} file Excel letti${failed ? `, ${failed} non riusciti` : ''}.`;
+	}).fail(function(xhr, status, error) {
+		console.error('Impossibile caricare i file Excel:', status, error);
+		stato.textContent = 'Impossibile caricare i file Excel dal server.';
+	});
+	return(false)
+
 	dataSet.read();
 	const donatori = dataSet.query(
 		"SELECT ROW_NUMBER() OVER () AS recid, d.*, s.*, dn.* " +
