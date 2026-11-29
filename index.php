@@ -316,7 +316,7 @@ $(function() {
 		}
 		const donatori = alasql.query(
 			"SELECT ROW_NUMBER() OVER () AS recid, " +
-			"d.`Cognome`, d.`Nome`, d.`Tessera`, d.`Stato associativo`, formatDate(d.`Data nascita`) AS `Data nascita`, " +
+			"d.`Cognome`, d.`Nome`, d.`Nome proprio`, d.`Tessera`, d.`Stato associativo`, formatDate(d.`Data nascita`) AS `Data nascita`, " +
 			"d.`Via`, d.`Comune`, d.`Cap`, d.`Provincia`, " +
 			"d.`Telefono portatile`, d.`EMail`, formatDate(d.`Data dimissione`) AS `Data dimissione`, d.`Tipo dimissione`, " +
 			"d.`Donazioni totale`, formatDate(d.`Data ultima donazione`) AS `Data ultima donazione`, d.`Tipo ultima donazione` " +
