@@ -21,7 +21,7 @@
 	<script src="./lib/saveObjectToFile.js"></script>
 	<script src="./lib/detectStruttura.js"></script>
 	<script src="./lib/importWorkbook.js"></script>
-	<script src="./lib/matchPrenotazioniDonatori.js"></script>
+	<script src="./lib/matchDonatore.js"></script>
 	<script src="./lib/escape.js"></script>
 	<style>
 		body { font-family: system-ui, sans-serif; margin: 2rem auto; padding: 0 1rem; background: #f4f7fb; color: #1e293b; }
@@ -74,6 +74,15 @@ $(function() {
 		box: '#gridDonatori',
 		records: []
 	})
+	const gridDonazioni = new w2grid({
+		name: 'gridDonazioni',
+		show: {
+			toolbar: true,
+			selectColumn: true
+		},
+		box: '#gridDonazioni',
+		records: []
+	})
 	const gridPrenotazioni = new w2grid({
 		name: 'gridPrenotazioni',
 		show: {
@@ -83,23 +92,42 @@ $(function() {
 		box: '#gridPrenotazioni',
 		records: []
 	})
+	const gridCombine = new w2grid({
+		name: 'gridCombine',
+		show: {
+			toolbar: true,
+			selectColumn: true
+		},
+		box: '#gridCombine',
+		records: []
+	})
+	const gridsByTab = {
+		donatori: { grid: gridDonatori, elementId: 'gridDonatori' },
+		donazioni: { grid: gridDonazioni, elementId: 'gridDonazioni' },
+		prenotazioni: { grid: gridPrenotazioni, elementId: 'gridPrenotazioni' },
+		combine: { grid: gridCombine, elementId: 'gridCombine' }
+	}
 	const tabs = new w2tabs({
 		name: 'dataTabs',
 		box: '#dataTabs',
 		active: 'donatori',
 		tabs: [
 			{ id: 'donatori', text: 'Donatori' },
-			{ id: 'prenotazioni', text: 'Prenotazioni' }
+			{ id: 'donazioni', text: 'Donazioni' },
+			{ id: 'prenotazioni', text: 'Prenotazioni' },
+			{ id: 'combine', text: 'Donatori + prenotazioni' }
 		],
 		onClick(event) {
-			const showDonatori = event.target === 'donatori';
-			document.getElementById('gridDonatori').style.display = showDonatori ? '' : 'none';
-			document.getElementById('gridPrenotazioni').style.display = showDonatori ? 'none' : '';
-			(showDonatori ? gridDonatori : gridPrenotazioni).refresh();
+			Object.entries(gridsByTab).forEach(function([tabId, item]) {
+				document.getElementById(item.elementId).style.display = event.target === tabId ? '' : 'none';
+			});
+			gridsByTab[event.target].grid.refresh();
 		}
 	})
 	gridDonatori.lock('Get remote data...', true)
+	gridDonazioni.lock('Get remote data...', true)
 	gridPrenotazioni.lock('Get remote data...', true)
+	gridCombine.lock('Get remote data...', true)
 	$.ajax({
 		url: 'php/scanXlsFiles.php',
 		dataType: 'json'
@@ -111,7 +139,9 @@ $(function() {
 		fileNames.forEach(function(fileName) {
 			setTimeout(function() {
 				gridDonatori.lock("Parse file " + fileName + "...", true)
+				gridDonazioni.lock("Parse file " + fileName + "...", true)
 				gridPrenotazioni.lock("Parse file " + fileName + "...", true)
+				gridCombine.lock("Parse file " + fileName + "...", true)
 			}, 100)
 			try {
 				console.log(`Lettura di ${fileName}...`);
@@ -140,7 +170,9 @@ $(function() {
 		});
 		setTimeout(function() {
 			gridDonatori.lock("Fill table donatori", true)
+			gridDonazioni.lock("Fill table donazioni", true)
 			gridPrenotazioni.lock("Fill table prenotazioni", true)
+			gridCombine.lock("Prepare combined data...", true)
 		}, 100)
 		/**
 		 * Prepare table 'donatori' with all the data from 'donatori.anagrafica'
@@ -218,7 +250,30 @@ $(function() {
 			if (!dataSet['donatori.anagrafica']) {
 				console.warn('Impossibile abbinare le donazioni: anagrafica donatori assente.');
 			} else {
-				console.log('donazioni', dataSet['donazioni'])
+				alasql.query(
+					"CREATE TABLE donazioni (" +
+						"`Codice fiscale` STRING, " +
+						"`Orario` DATETIME, " +
+						"`Struttura` STRING, " +
+						"`Tipo` STRING, " +
+						"`Note` STRING, " +
+						"PRIMARY KEY (`Codice fiscale`, `Orario`)" +
+					")"
+				);
+				Object.values(dataSet['donazioni']).forEach(function(rec, index) {
+					const codiceFiscale = matchDonatore(rec, dataSet);
+					rec['Codice fiscale'] = (codiceFiscale ? codiceFiscale : "NA");
+					if (rec['Codice fiscale'] == "NA") {
+						console.warn("Codice fiscale non rilevato", rec);
+					}
+					alasql.query("INSERT IGNORE INTO `donazioni` (`Codice fiscale`, `Orario`, `Struttura`, `Tipo`, `Note`) VALUES (" +
+						"'" + escape(rec['Codice fiscale']) + "', " +
+						"'" + alasql.formatDate(rec['Data'], 'YYYY-MM-DD hh:mm:ss') + "', " +
+						"'" + escape(rec['Punto prelievo']) + "', " +
+						"'" + escape(rec['Tipo donazione']) + "', " +
+						"'" + escape(rec['Note']) + "'" +
+					")")
+				})
 			}
 		}
 		/**
@@ -240,24 +295,21 @@ $(function() {
 					")"
 				);
 				alasql.query("CREATE INDEX idx on `prenotazioni` (`Codice fiscale`)")
-				let sql = "INSERT INTO prenotazioni (`Codice fiscale`, `Orario`, `Struttura`, `Slot`, `Tipo`, `Note`) VALUES ";
-				let separator = ""
 				Object.values(dataSet['prenotazioni']).forEach(function(rec, index) {
 					if (rec['Sezione'].search(/Prenot. sez./) >= 0) return(true)
-					const codiceFiscale = trovaCodiceFiscaleDonatore(rec, dataSet);
+					const codiceFiscale = matchDonatore(rec, dataSet);
 					rec['Codice fiscale'] = (codiceFiscale ? codiceFiscale : "NA");
 					if (rec['Codice fiscale'] == "NA") {
 						console.warn("Codice fiscale non rilevato", rec);
 					}
-					sql = "INSERT INTO prenotazioni (`Codice fiscale`, `Orario`, `Struttura`, `Slot`, `Tipo`, `Note`) VALUES (" +
+					alasql.query("INSERT INTO prenotazioni (`Codice fiscale`, `Orario`, `Struttura`, `Slot`, `Tipo`, `Note`) VALUES (" +
 						"'" + escape(rec['Codice fiscale']) + "', " +
 						"'" + alasql.formatDate(rec['Orario'], 'YYYY-MM-DD hh:mm:ss') + "', " +
 						"'" + escape(rec['Struttura']) + "', " +
 						"'" + escape(rec['Slot']) + "', " +
 						"'" + escape(rec['Tipo']) + "', " +
 						"'" + escape(rec['Note']) + "'" +
-					")";
-					alasql.query(sql)
+					")")
 				})
 				
 			}
@@ -271,16 +323,59 @@ $(function() {
 			"FROM `donatori` AS d"
 		);
 		const donazioni = alasql.query(
-			"SELECT ROW_NUMBER() OVER () AS recid, * from `donazioni` order by `Codice fiscale`"
+			"SELECT ROW_NUMBER() OVER () AS recid, * from `donazioni` order by `Orario`,`Struttura`,`Codice fiscale`"
 		);
 		const prenotazioni = alasql.query(
 			"SELECT ROW_NUMBER() OVER () AS recid,* from `prenotazioni` ORDER by `Orario`, `Struttura`, `Slot`"
 		);
+		const prenotazioneRecente =
+			"SELECT p.* " +
+			"FROM `prenotazioni` AS p " +
+			"WHERE p.`Orario` >= '2026-10-01' " +
+			"AND p.`Codice fiscale` IS NOT NULL " +
+			"AND p.`Codice fiscale` <> '' " +
+			"AND p.`Codice fiscale` <> 'NA' " +
+			"AND NOT EXISTS (" +
+			"	SELECT 1 FROM `prenotazioni` AS p2 " +
+			"	WHERE p2.`Codice fiscale` = p.`Codice fiscale` " +
+			"	AND p2.`Orario` >= '2026-10-01' " +
+			"	AND (p2.`Orario` > p.`Orario` " +
+			"		OR (p2.`Orario` = p.`Orario` AND p2.`Struttura` < p.`Struttura`) " +
+			"		OR (p2.`Orario` = p.`Orario` AND p2.`Struttura` = p.`Struttura` AND p2.`Slot` < p.`Slot`))" +
+			")";
+		const ultimaDonazione =
+			"SELECT d1.* " +
+			"FROM `donazioni` AS d1 " +
+			"WHERE d1.`Codice fiscale` IS NOT NULL " +
+			"AND d1.`Codice fiscale` <> '' " +
+			"AND d1.`Codice fiscale` <> 'NA' " +
+			"AND NOT EXISTS (" +
+			"	SELECT 1 FROM `donazioni` AS d2 " +
+			"	WHERE d2.`Codice fiscale` = d1.`Codice fiscale` " +
+			"	AND d2.`Orario` > d1.`Orario`" +
+			")";
+		const combinedRecords = alasql.query(
+			"SELECT ROW_NUMBER() OVER () AS recid, " +
+			"d.`Cognome`, d.`Nome`, d.`Tessera`, d.`Stato associativo`, d.`Donazioni totale` AS `Donazioni Totale`, " +
+			"formatDate(d.`Data nascita`) AS `Data nascita`, " +
+			"d.`Via`, d.`Comune`, d.`Cap`, d.`Provincia`, d.`Telefono portatile`, d.`EMail`, " +
+			"formatDate(p.`Orario`, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }) AS `Data ultima prenotazione`, p.`Struttura` AS `Struttura prenotazione`, " +
+			"p.`Tipo` AS `Tipo prenotazione`, " +
+			"formatDate(l.`Orario`, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) AS `Data ultima donazione registrata`, l.`Struttura` AS `Struttura ultima donazione`, " +
+			"l.`Tipo` AS `Tipo ultima donazione registrata` " +
+			"FROM `donatori` AS d " +
+			"LEFT JOIN (" + prenotazioneRecente + ") AS p " +
+			"ON d.`Codice fiscale` = p.`Codice fiscale` " +
+			"LEFT JOIN (" + ultimaDonazione + ") AS l " +
+			"ON d.`Codice fiscale` = l.`Codice fiscale`"
+		);
 		[
 			[gridDonatori, donatori],
 			[gridDonazioni, donazioni],
-			[gridPrenotazioni, prenotazioni]
+			[gridPrenotazioni, prenotazioni],
+			[gridCombine, combinedRecords]
 		].forEach(function([grid, records]) {
+			console.log(grid, records)
 			grid.records = records;
 			grid.setColumns();
 			grid.autoAdjustColumnsWidth();
@@ -290,7 +385,9 @@ $(function() {
 		});
 		setTimeout(function() {
 			gridDonatori.unlock();
+			gridDonazioni.unlock();
 			gridPrenotazioni.unlock();
+			gridCombine.unlock();
 		}, 100)
 	}).fail(function(xhr, status, error) {
 		console.error('Impossibile caricare i file Excel:', status, error);
@@ -301,7 +398,9 @@ $(function() {
 <div class='data-browser'>
 	<div id='dataTabs'></div>
 	<div id='gridDonatori' class='data-browser-grid'></div>
+	<div id='gridDonazioni' class='data-browser-grid' style='display:none'></div>
 	<div id='gridPrenotazioni' class='data-browser-grid' style='display:none'></div>
+	<div id='gridCombine' class='data-browser-grid' style='display:none'></div>
 </div>
 </body>
 </html>
