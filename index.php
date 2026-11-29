@@ -19,24 +19,87 @@
 	<script src="./lib/grid.js"></script>
 	<script src="./lib/excelToDate.js"></script>
 	<script src="./lib/saveObjectToFile.js"></script>
-	<script src="./lib/class.aladb"></script>
 	<script src="./lib/detectStruttura.js"></script>
 	<script src="./lib/importWorkbook.js"></script>
 	<script src="./lib/matchPrenotazioniDonatori.js"></script>
 	<script src="./lib/escape.js"></script>
 	<style>
-		body { font-family: system-ui, sans-serif; margin: 2rem auto; padding: 0 1rem; }
+		body { font-family: system-ui, sans-serif; margin: 2rem auto; padding: 0 1rem; background: #f4f7fb; color: #1e293b; }
 		#stato { margin-top: 1rem; color: #555; }
+		.data-browser {
+			margin-top: 1.5rem;
+			overflow: hidden;
+			background: #fff;
+			border: 1px solid #dbe3ec;
+			border-radius: 12px;
+			box-shadow: 0 6px 24px rgba(15, 23, 42, .08);
+		}
+		#dataTabs {
+			padding: 8px 12px 0;
+			background: #f8fafc;
+			border-bottom: 1px solid #e2e8f0;
+		}
+		#dataTabs .w2ui-tabs { border: 0; background: transparent; }
+		#dataTabs .w2ui-tab {
+			min-height: 40px;
+			margin-right: 4px;
+			border: 0;
+			border-radius: 8px 8px 0 0;
+			color: #475569;
+			font-weight: 600;
+			transition: background-color .15s ease, color .15s ease;
+		}
+		#dataTabs .w2ui-tab:hover:not(.active) { background: #e8eef5; color: #0f172a; }
+		#dataTabs .w2ui-tab.active {
+			background: #fff;
+			color: #0f766e;
+			box-shadow: inset 0 -3px 0 #0f766e;
+		}
+		.data-browser-grid { height: 500px; background: #fff; }
 	</style>
 </head>
 <body>
 <script>
 const input = document.getElementById('file');
 const stato = document.getElementById('stato');
-const db = new aladb()
 
 $(function() {
 	console.log('read xls files')
+	const gridDonatori = new w2grid({
+		name: 'gridDonatori',
+		show: {
+			toolbar: true,
+			selectColumn: true
+		},
+		box: '#gridDonatori',
+		records: []
+	})
+	const gridPrenotazioni = new w2grid({
+		name: 'gridPrenotazioni',
+		show: {
+			toolbar: true,
+			selectColumn: true
+		},
+		box: '#gridPrenotazioni',
+		records: []
+	})
+	const tabs = new w2tabs({
+		name: 'dataTabs',
+		box: '#dataTabs',
+		active: 'donatori',
+		tabs: [
+			{ id: 'donatori', text: 'Donatori' },
+			{ id: 'prenotazioni', text: 'Prenotazioni' }
+		],
+		onClick(event) {
+			const showDonatori = event.target === 'donatori';
+			document.getElementById('gridDonatori').style.display = showDonatori ? '' : 'none';
+			document.getElementById('gridPrenotazioni').style.display = showDonatori ? 'none' : '';
+			(showDonatori ? gridDonatori : gridPrenotazioni).refresh();
+		}
+	})
+	gridDonatori.lock('Get remote data...', true)
+	gridPrenotazioni.lock('Get remote data...', true)
 	$.ajax({
 		url: 'php/scanXlsFiles.php',
 		dataType: 'json'
@@ -46,6 +109,10 @@ $(function() {
 		let failed = 0;
 		const dataSet = {}
 		fileNames.forEach(function(fileName) {
+			setTimeout(function() {
+				gridDonatori.lock("Parse file " + fileName + "...", true)
+				gridPrenotazioni.lock("Parse file " + fileName + "...", true)
+			}, 100)
 			try {
 				console.log(`Lettura di ${fileName}...`);
 				const workbook = XLSX.read(files[fileName], { type: 'base64' });
@@ -71,12 +138,15 @@ $(function() {
 				failed++;
 			}
 		});
-		console.log('dataSet', dataSet)
+		setTimeout(function() {
+			gridDonatori.lock("Fill table donatori", true)
+			gridPrenotazioni.lock("Fill table prenotazioni", true)
+		}, 100)
 		/**
 		 * Prepare table 'donatori' with all the data from 'donatori.anagrafica'
 		 */
 		if (dataSet['donatori.anagrafica']) {
-			db.query(
+			alasql.query(
 				"CREATE TABLE donatori (" +
 					"`Cap` STRING, " +
 					"`Codice fiscale` STRING PRIMARY KEY, " +
@@ -84,7 +154,7 @@ $(function() {
 					"`Comune` STRING, " +
 					"`Data dimissione` DATE, " +
 					"`Data nascita` DATE, " +
-					"`Data ultima donazione` DATE, " +
+					"`Data ultima donazione` DATETIME, " +
 					"`Donazioni annullate` NUMBER, " +
 					"`Donazioni non validate` NUMBER, " +
 					"`Donazioni pregresse` NUMBER, " +
@@ -107,57 +177,131 @@ $(function() {
 					"`Via` STRING " +
 				")"
 			);
-			db.query("CREATE INDEX idx on `donatori` (`Cognome`, `Nome`, `Tessera`)")
+			alasql.query("CREATE INDEX idx on `donatori` (`Cognome`, `Nome`, `Tessera`)")
 			let sql = "INSERT INTO donatori (`Cap`, `Codice fiscale`, `Cognome`, `Comune`, `Data dimissione`, `Data nascita`, `Data ultima donazione`, `Donazioni annullate`, `Donazioni non validate`, `Donazioni pregresse`, `Donazioni totale`, `Donazioni validate`, `EMail`, `Nome`, `Nome proprio`, `Provincia`, `Sesso`, `Sospeso`, `Stato associativo`, `Telefono casa`, `Telefono portatile`, `Tessera`, `Tessera sanitaria`, `Tipo dimissione`, `Tipo ultima donazione`, `Tot. validate`, `Via`) VALUES ";
 			Object.values(dataSet['donatori.anagrafica']).forEach(function(rec, index) {
 				if (index > 0) sql += ", ";
-				sql += "('" + escape(rec['Cap']) + "', '" + escape(rec['Codice fiscale']) + "', '" + escape(rec['Cognome']) + "', '" + escape(rec['Comune']) + "', '" + escape(rec['Data dimissione']) + "', '" + escape(rec['Data nascita']) + "', '" + escape(rec['Data ultima donazione']) + "', " + rec['Donazioni annullate'] + ", " + rec['Donazioni non validate'] + ", " + rec['Donazioni pregresse'] + ", " + rec['Donazioni totale'] + ", " + rec['Donazioni validate'] + ", '" + escape(rec['EMail']) + "', '" + escape(rec['Nome']) + "', '" + escape(rec['Nome proprio']) + "', '" + escape(rec['Provincia']) + "', '" + escape(rec['Sesso']) + "', " + (rec['Sospeso'] ? 1 : 0) + ", '" + escape(rec['Stato associativo']) + "', '" + escape(rec['Telefono casa']) + "', '" + escape(rec['Telefono portatile']) + "', '" + escape(rec['Tessera']) + "', '" + escape(rec['Tessera sanitaria']) + "', '" + escape(rec['Tipo dimissione']) + "', '" + escape(rec['Tipo ultima donazione']) + "', " + rec['Tot. validate'] 	+ ", '"	+ escape(rec['Via']) + "')";
+				sql += "('" + escape(rec['Cap']) + "', " + 
+					"'" + escape(rec['Codice fiscale']) + "', " +
+					"'" + escape(rec['Cognome']) + "', " +
+					"'" + escape(rec['Comune']) + "', "+
+					"'" + alasql.formatDate(rec['Data dimissione'], 'YYYY-MM-DD') + "', " +
+					"'" + alasql.formatDate(rec['Data nascita'], 'YYYY-MM-DD') + "', " +
+					"'" + alasql.formatDate(rec['Data ultima donazione'], 'YYYY-MM-DD hh:mm:ss') + "', " +
+					"'" + escape(rec['Donazioni annullate']) + "', " +
+					"'" + escape(rec['Donazioni non validate']) + "', " +
+					"'" + escape(rec['Donazioni pregresse']) + "', " +
+					"'" + escape(rec['Donazioni totale']) + "', " +
+					"'" + escape(rec['Donazioni validate']) + "', " +
+					"'" + escape(rec['EMail']) + "', " +
+					"'" + escape(rec['Nome']) + "', " +
+					"'" + escape(rec['Nome proprio']) + "', " +
+					"'" + escape(rec['Provincia']) + "', " +
+					"'" + escape(rec['Sesso']) + "', " +	
+					"'" + (rec['Sospeso'] ? "Si" : "No") + "', " +
+					"'" + escape(rec['Stato associativo']) + "', " +
+					"'" + escape(rec['Telefono casa']) + "', " +
+					"'" + escape(rec['Telefono portatile']) + "', " +
+					"'" + escape(rec['Tessera']) + "', " +
+					"'" + escape(rec['Tessera sanitaria']) + "', " +
+					"'" + escape(rec['Tipo dimissione']) + "', " +
+					"'" + escape(rec['Tipo ultima donazione']) + "', " +
+					"'" + escape(rec['Tot. validate']) + "', " +
+					"'" + escape(rec['Via']) + "')";
 			})
-			db.query(sql)
-			const donatori = db.query(
-				"SELECT ROW_NUMBER() OVER () AS recid, " +
-				"d.`Cognome`, d.`Nome`, d.`Tessera`, d.`Stato associativo`, formatDate(d.`Data nascita`) AS `Data nascita`, " +
-				"d.`Via`, d.`Comune`, d.`Cap`, d.`Provincia`, " +
-				"d.`Telefono portatile`, d.`EMail`, formatDate(d.`Data dimissione`) AS `Data dimissione`, d.`Tipo dimissione`, " +
-				"d.`Donazioni totale`, formatDate(d.`Data ultima donazione`) AS `Data ultima donazione`, d.`Tipo ultima donazione` " +
-				"FROM `donatori` AS d "
-			);
-			const grid = new w2grid({
-				name: 'gridDonatori',
-				show: {
-					toolbar: true,
-					selectColumn: true
-				},
-				box: '#gridDonatori',
-				multiSearch:false,
-				records: donatori
-			})
-			grid.setSearches()
-			grid.setColumns(10)
-			grid.autoAdjustColumnsWidth()
-			grid.toolbarButton()
-			grid.refresh()
+			alasql.query(sql)
 		}
 		/**
 		 * Prepare table 'donazioni' with all the data from 'donazioni'
+		 */
+		if (dataSet['donazioni']) {
+			if (!dataSet['donatori.anagrafica']) {
+				console.warn('Impossibile abbinare le donazioni: anagrafica donatori assente.');
+			} else {
+				console.log('donazioni', dataSet['donazioni'])
+			}
+		}
+		/**
+		 * Prepare table 'prenotazioni' with all the data from 'prenotazioni'
 		 */
 		if (dataSet['prenotazioni']) {
 			if (!dataSet['donatori.anagrafica']) {
 				console.warn('Impossibile abbinare le prenotazioni: anagrafica donatori assente.');
 			} else {
+				alasql.query(
+					"CREATE TABLE prenotazioni (" +
+						"`Codice fiscale` STRING, " +
+						"`Orario` DATETIME, " +
+						"`Struttura` STRING, " +
+						"`Slot` INTEGER, " +
+						"`Tipo` STRING, " +
+						"`Note` STRING, " +
+						"PRIMARY KEY (`Orario`, `Struttura`, `Slot`)" +
+					")"
+				);
+				alasql.query("CREATE INDEX idx on `prenotazioni` (`Codice fiscale`)")
+				let sql = "INSERT INTO prenotazioni (`Codice fiscale`, `Orario`, `Struttura`, `Slot`, `Tipo`, `Note`) VALUES ";
+				let separator = ""
 				Object.values(dataSet['prenotazioni']).forEach(function(rec, index) {
 					if (rec['Sezione'].search(/Prenot. sez./) >= 0) return(true)
 					const codiceFiscale = trovaCodiceFiscaleDonatore(rec, dataSet);
-					rec['Codice fiscale'] = (codiceFiscale ? codiceFiscale : "NOT DETECTED");
+					rec['Codice fiscale'] = (codiceFiscale ? codiceFiscale : "NA");
+					if (rec['Codice fiscale'] == "NA") {
+						console.warn("Codice fiscale non rilevato", rec);
+					}
+					sql = "INSERT INTO prenotazioni (`Codice fiscale`, `Orario`, `Struttura`, `Slot`, `Tipo`, `Note`) VALUES (" +
+						"'" + escape(rec['Codice fiscale']) + "', " +
+						"'" + alasql.formatDate(rec['Orario'], 'YYYY-MM-DD hh:mm:ss') + "', " +
+						"'" + escape(rec['Struttura']) + "', " +
+						"'" + escape(rec['Slot']) + "', " +
+						"'" + escape(rec['Tipo']) + "', " +
+						"'" + escape(rec['Note']) + "'" +
+					")";
+					alasql.query(sql)
 				})
+				
 			}
 		}
+		const donatori = alasql.query(
+			"SELECT ROW_NUMBER() OVER () AS recid, " +
+			"d.`Cognome`, d.`Nome`, d.`Tessera`, d.`Stato associativo`, formatDate(d.`Data nascita`) AS `Data nascita`, " +
+			"d.`Via`, d.`Comune`, d.`Cap`, d.`Provincia`, " +
+			"d.`Telefono portatile`, d.`EMail`, formatDate(d.`Data dimissione`) AS `Data dimissione`, d.`Tipo dimissione`, " +
+			"d.`Donazioni totale`, formatDate(d.`Data ultima donazione`) AS `Data ultima donazione`, d.`Tipo ultima donazione` " +
+			"FROM `donatori` AS d"
+		);
+		const donazioni = alasql.query(
+			"SELECT ROW_NUMBER() OVER () AS recid, * from `donazioni` order by `Codice fiscale`"
+		);
+		const prenotazioni = alasql.query(
+			"SELECT ROW_NUMBER() OVER () AS recid,* from `prenotazioni` ORDER by `Orario`, `Struttura`, `Slot`"
+		);
+		[
+			[gridDonatori, donatori],
+			[gridDonazioni, donazioni],
+			[gridPrenotazioni, prenotazioni]
+		].forEach(function([grid, records]) {
+			grid.records = records;
+			grid.setColumns();
+			grid.autoAdjustColumnsWidth();
+			grid.toolbarButton();
+			grid.setSearches();
+			grid.refresh();
+		});
+		setTimeout(function() {
+			gridDonatori.unlock();
+			gridPrenotazioni.unlock();
+		}, 100)
 	}).fail(function(xhr, status, error) {
 		console.error('Impossibile caricare i file Excel:', status, error);
 		stato.textContent = 'Impossibile caricare i file Excel dal server.';
 	});
 })
 </script>
-<div id='gridDonatori' style='height:500px'></div>
+<div class='data-browser'>
+	<div id='dataTabs'></div>
+	<div id='gridDonatori' class='data-browser-grid'></div>
+	<div id='gridPrenotazioni' class='data-browser-grid' style='display:none'></div>
+</div>
 </body>
 </html>
