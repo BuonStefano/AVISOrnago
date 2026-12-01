@@ -15,6 +15,12 @@
 	<!-- w2ui -->
 	<link rel="stylesheet" type="text/css" href="https://cdn.jsdelivr.net/gh/vitmalina/w2ui@master/dist/w2ui.min.css">
 	<script type='text/javascript' src='./lib/w2ui.es6.min.js?globals'></script>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+	<script>
+		pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+	</script>
+	<script src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
+	<script src="https://cdn.jsdelivr.net/npm/moment@2.30.1/moment.min.js"></script>
 	<!-- alasql -->
 	<script src="https://cdn.jsdelivr.net/npm/alasql"></script>
 	<script src="./lib/alasql.extend.js"></script>
@@ -163,6 +169,19 @@ $(function() {
 				console.error(`Errore nella lettura di ${fileName}:`, err);
 				failed++;
 			}
+		});
+		window.refertiDonatori = Object.entries(dataSet['donatori.anagrafica'] || {}).map(function([key, rec]) {
+			return {
+				codiceFiscale: rec['Codice fiscale'] || key,
+				cognome: rec['Cognome'] || '',
+				nome: rec['Nome'] || '',
+				dataNascita: rec['Data nascita'] || '',
+				statoAssociativo: rec['Stato associativo'] || '',
+				sesso: rec['Sesso'] || '',
+				eMail: rec['EMail'] || '',
+				telefonoCellulare: rec['Telefono portatile'] || '',
+				nomeProprio: rec['Nome proprio'] || rec['Nome'] || ''
+			};
 		});
 		setTimeout(function() {
 			gridDonatori.lock("Fill table donatori", true)
@@ -324,6 +343,7 @@ $(function() {
 		const prenotazioni = alasql.query(
 			"SELECT ROW_NUMBER() OVER () AS recid,* from `prenotazioni` ORDER by `Orario`, `Struttura`, `Slot`"
 		);
+		window.refertiAttivita = { donazioni, prenotazioni };
 		const prenotazioneRecente =
 			"SELECT p.* " +
 			"FROM `prenotazioni` AS p " +
@@ -352,7 +372,7 @@ $(function() {
 			")";
 		const combinedRecords = alasql.query(
 			"SELECT ROW_NUMBER() OVER () AS recid, " +
-			"d.`Cognome`, d.`Nome`, d.`Tessera`, d.`Stato associativo`, d.`Donazioni totale` AS `Donazioni Totale`, " +
+			"d.`Cognome`, d.`Nome`, d.`Nome proprio`, d.`Tessera`, d.`Stato associativo`, d.`Donazioni totale` AS `Donazioni Totale`, " +
 			"formatDate(d.`Data nascita`) AS `Data nascita`, " +
 			"d.`Via`, d.`Comune`, d.`Cap`, d.`Provincia`, d.`Telefono portatile`, d.`EMail`, " +
 			"formatDate(p.`Orario`, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }) AS `Data ultima prenotazione`, p.`Struttura` AS `Struttura prenotazione`, " +

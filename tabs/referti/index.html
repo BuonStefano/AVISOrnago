@@ -1,14 +1,39 @@
 <script src="/tabs/referti/referti.js"></script>
-<script type="text/javascript">
-if (typeof Tesseract === 'undefined') {
-	document.write('<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"><\/script>');
-}
-</script>
 
+<style>
+	#refertiLayout {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+		gap: 1rem;
+		align-items: start;
+	}
+	#pdfCanvasContainer {
+		height: 75vh;
+		min-height: 350px;
+		overflow: auto;
+	}
+	#pdfPages {
+		margin-top: 0.75rem;
+	}
+	#refertiContainer {
+		height: 75vh;
+		min-height: 350px;
+	}
+	#refertiStatus {
+		margin: 0.5rem 0;
+	}
+	@media (max-width: 800px) {
+		#refertiLayout {
+			grid-template-columns: minmax(0, 1fr);
+		}
+	}
+</style>
 
-<div class="container">
+<div id="refertiLayout">
 	<div id="pdfCanvasContainer" class="colonna sinistra">
-		<input type="file" id="fileInput" />
+		<input type="file" id="fileInput" accept="application/pdf,.pdf" />
+		<div id="refertiStatus" role="status" aria-live="polite"></div>
+		<div id="pdfPages"></div>
 	</div>
 	<div id="refertiContainer" class="colonna destra"></div>
 </div>
@@ -27,26 +52,30 @@ if (typeof Tesseract === 'undefined') {
  * Variable declaration
  */
 let pdfDocJs = null;
-let pageNum = 1;
 let totalPages = 0;
 let dataOut = {};
 
 let pdfArrayBuffer = null;
 let pdflibArrayBuffer = null;
-let fileReader = new FileReader();
 let tesseractLoadingPromise = null;
 function ensureTesseract() {
 	if (window.Tesseract) return Promise.resolve(window.Tesseract);
 	if (tesseractLoadingPromise) return tesseractLoadingPromise;
 
-tesseractLoadingPromise = new Promise((resolve, reject) => {
+	tesseractLoadingPromise = new Promise((resolve, reject) => {
 		const script = document.createElement('script');
 		script.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
 		script.onload = () => {
 			if (window.Tesseract) resolve(window.Tesseract);
-			else reject(new Error('Tesseract loaded but not available'));
+			else {
+				tesseractLoadingPromise = null;
+				reject(new Error('Tesseract loaded but not available'));
+			}
 		};
-		script.onerror = () => reject(new Error('Failed to load Tesseract.js'));
+		script.onerror = () => {
+			tesseractLoadingPromise = null;
+			reject(new Error('Failed to load Tesseract.js'));
+		};
 		document.head.appendChild(script);
 	});
 	return tesseractLoadingPromise;
@@ -69,7 +98,17 @@ $(function() {
 		columns: [
 			{ field:'recid', text:'Pag', min:40, size:40 },
 			{ field:'log', text:'log', min:40, size:100 },
-			{ field:'donatore', text:'Donatore', min:150 },
+			{
+				field: 'donatore',
+				text: 'Donatore',
+				min: 180,
+				render(record) {
+					if (record.richiediDonatore) {
+						return `<input type="text" class="refertiDonorSearch" data-recid="${Number(record.recid)}" placeholder="Cerca donatore..." aria-label="Cerca donatore per nome o codice fiscale" autocomplete="off" style="width:100%; box-sizing:border-box;">`;
+					}
+					return record.donatore || '';
+				}
+			},
 			{ field:'statoAssociativo', text:'Stato Associativo', min:100 },
 			{ field:'codiceFiscale', text:'Codice Fiscale', min:150 },
 			{ field:'dataNascita', text:'Data di Nascita', min:100 },
@@ -86,35 +125,124 @@ $(function() {
 		selectType: 'cell',     // 🔹 abilita selezione cella
 		keyboard: true,
 		onClick(event) {
-			this.showPopoup(event.detail.recid)
+			const detail = this.get(event.detail.recid);
+			if (detail) scrollToPdfPage(detail.pagina || event.detail.recid);
+			if (detail && window.AVIS?.data?.configurazione && window.AVIS?.data?.donatori?.[detail.codiceFiscale]) {
+				this.showPopup(event.detail.recid);
+			}
 		},
-		showPopoup(page) {
+		showPopup(page) {
 			let detail = this.get(page)
 			if (!detail) return(false)
 			r = new Referto( detail )
 		}
 	})
-	$('#refertiContainer').width('100%')
-	$('#refertiContainer').height('90%')
+	$('#refertiContainer')
+		.on('focus', '.refertiDonorSearch', function() {
+			const input = $(this);
+			if (input.autocomplete('instance')) return;
+			input.autocomplete({
+				minLength: 2,
+				source(request, response) {
+					const searchTerms = normalizeMatchText(request.term).split(' ').filter(Boolean);
+					const matches = (window.refertiDonatori || []).filter(donor => {
+						const searchable = normalizeMatchText(
+							`${donor.cognome} ${donor.nome} ${donor.codiceFiscale}`
+						);
+						return searchTerms.every(term => searchable.includes(term));
+					}).slice(0, 20).map(donor => ({
+						label: `${donor.cognome} ${donor.nome} — ${donor.codiceFiscale}`,
+						value: `${donor.cognome} ${donor.nome}`,
+						donor
+					}));
+					response(matches);
+				},
+				select(event, ui) {
+					event.preventDefault();
+					selectDonorForPage(Number(this.dataset.recid), ui.item.donor);
+				}
+			});
+		})
+		.on('keydown', '.refertiDonorSearch', function(event) {
+			event.stopPropagation();
+		});
 	/*
 	 * Carica e visualizza il PDF
 	 */
-	document.getElementById("fileInput").addEventListener("change", async (e) => {
-		const file = e.target.files[0];
+	document.getElementById("fileInput").addEventListener("change", async (event) => {
+		const file = event.target.files && event.target.files[0];
 		if (!file) return;
-		fileReader.onload = async function() {
-			pdflibArrayBuffer = this.result.slice(0);
-			pdfArrayBuffer = new Uint8Array(this.result);
-			pdfDocJs = await pdfjsLib.getDocument(pdfArrayBuffer).promise;
-			totalPages = pdfDocJs.numPages;
+		if (file.type !== 'application/pdf' && !/\.pdf$/i.test(file.name)) {
+			setRefertiStatus('Selezionare un file PDF.');
+			event.target.value = '';
+			return;
+		}
+		const donors = window.refertiDonatori || [];
+		if (donors.length === 0) {
+			setRefertiStatus('Elenco donatori non disponibile. Attendere il caricamento dei dati e riprovare.');
+			event.target.value = '';
+			return;
+		}
 
-			let tasks = [];
-			for (let i = 1; i <= totalPages; i++) {
-				tasks.push(renderPage(i));
+		event.target.disabled = true;
+		dataOut = {};
+		document.getElementById('pdfPages').replaceChildren();
+		w2ui.refertiContainer.records = [];
+		w2ui.refertiContainer.refresh();
+		setRefertiStatus('Caricamento PDF...');
+
+		try {
+			if (pdfDocJs) {
+				await pdfDocJs.destroy();
+				pdfDocJs = null;
 			}
-			await Promise.all(tasks);
-		};
-		fileReader.readAsArrayBuffer(file);
+			pdflibArrayBuffer = await file.arrayBuffer();
+			pdfArrayBuffer = new Uint8Array(pdflibArrayBuffer);
+			pdfDocJs = await pdfjsLib.getDocument({ data: pdfArrayBuffer }).promise;
+			totalPages = pdfDocJs.numPages;
+			if (totalPages === 0) throw new Error('Il PDF non contiene pagine.');
+
+			setRefertiStatus(`Elaborazione di ${totalPages} pagine...`);
+			const tesseract = await ensureTesseract();
+			const availableCores = navigator.hardwareConcurrency || 4;
+			const workerCount = Math.min(totalPages, Math.min(4, Math.max(2, availableCores - 1)));
+			setRefertiStatus(`Avvio di ${workerCount} worker OCR...`);
+			const workerResults = await Promise.allSettled(
+				Array.from({ length: workerCount }, () => tesseract.createWorker('ita'))
+			);
+			const workers = workerResults
+				.filter(result => result.status === 'fulfilled')
+				.map(result => result.value);
+			const initializationFailure = workerResults.find(result => result.status === 'rejected');
+			if (initializationFailure) {
+				await Promise.all(workers.map(worker => worker.terminate()));
+				throw initializationFailure.reason;
+			}
+
+			let nextPage = 1;
+			let processedPages = 0;
+			try {
+				const processingResults = await Promise.allSettled(workers.map(async worker => {
+					while (nextPage <= totalPages) {
+						const page = nextPage++;
+						await renderPage(page, worker, donors);
+						processedPages++;
+						setRefertiStatus(`Elaborazione: ${processedPages} di ${totalPages} pagine...`);
+					}
+				}));
+				const processingFailure = processingResults.find(result => result.status === 'rejected');
+				if (processingFailure) throw processingFailure.reason;
+			} finally {
+				await Promise.all(workers.map(worker => worker.terminate()));
+			}
+			setRefertiStatus(`Elaborazione completata: ${totalPages} pagine.`);
+		} catch (error) {
+			console.error('Errore durante l’elaborazione del referto:', error);
+			setRefertiStatus(`Impossibile elaborare il PDF: ${error.message || error}`);
+		} finally {
+			event.target.disabled = false;
+			event.target.value = '';
+		}
 	});
 })
 /*
@@ -130,151 +258,282 @@ function generateNumericPassword(input, length = 6) {
 	return digits.padStart(length, '0').substring(0, length);
 }
 
+function setRefertiStatus(message) {
+	const status = document.getElementById('refertiStatus');
+	if (status) status.textContent = message;
+}
+
+function scrollToPdfPage(pageNumber) {
+	const container = document.getElementById('pdfCanvasContainer');
+	const page = document.getElementById(`divpdfCanvas${pageNumber}`);
+	if (!container || !page) return;
+	const top = page.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop;
+	container.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+}
+
+function normalizeMatchText(value) {
+	return String(value || '')
+		.normalize('NFD')
+		.replace(/[\u0300-\u036f]/g, '')
+		.toUpperCase()
+		.replace(/[^A-Z0-9]+/g, ' ')
+		.trim()
+		.replace(/\s+/g, ' ');
+}
+
+function formatDateKey(value) {
+	if (!value) return '';
+	const date = value instanceof Date ? value : new Date(value);
+	if (Number.isNaN(date.getTime())) return '';
+	const pad = part => String(part).padStart(2, '0');
+	return `${pad(date.getDate())}-${pad(date.getMonth() + 1)}-${date.getFullYear()}`;
+}
+
+function extractReportDates(text) {
+	const normalized = String(text || '')
+		.normalize('NFD')
+		.replace(/[\u0300-\u036f]/g, '')
+		.toUpperCase()
+		.replace(/\s+/g, ' ');
+	const datePattern = '(\\d{1,2})\\s*[./-]\\s*(\\d{1,2})\\s*[./-]\\s*(\\d{4})';
+	const birthMatch = normalized.match(new RegExp(
+		`DATA\\s+(?:DI\\s+)?NASC[I1]TA\\s*[:\\-]?\\s*${datePattern}`,
+		'i'
+	));
+	const reportMatch = normalized.match(new RegExp(
+		`DATA\\s+APER.{0,4}?\\s*[:\\-]?\\s*${datePattern}`,
+		'i'
+	));
+	const asDateKey = match => match
+		? `${String(match[1]).padStart(2, '0')}-${String(match[2]).padStart(2, '0')}-${match[3]}`
+		: '';
+	return {
+		birthDate: asDateKey(birthMatch),
+		reportDate: asDateKey(reportMatch)
+	};
+}
+
+function extractHeaderReportDate(lines, viewport) {
+	const datePattern = /(\d{1,2})\s*[./-]\s*(\d{1,2})\s*[./-]\s*(\d{4})\s+\d{1,2}\s*[:.]\s*\d{2}/;
+	for (const line of lines || []) {
+		const bbox = line.bbox || {};
+		if (bbox.x0 > viewport.width * 0.4 || bbox.y0 > viewport.height * 0.25) continue;
+		const match = String(line.text || '').match(datePattern);
+		if (!match) continue;
+		const day = Number(match[1]);
+		const month = Number(match[2]);
+		const year = Number(match[3]);
+		const daysInMonth = month >= 1 && month <= 12
+			? new Date(year, month, 0).getDate()
+			: 0;
+		if (day < 1 || day > daysInMonth) continue;
+		return `${String(day).padStart(2, '0')}-${String(month).padStart(2, '0')}-${year}`;
+	}
+	return '';
+}
+
+function findDonorCandidates(text, birthDate, donors) {
+	const normalizedText = normalizeMatchText(text);
+	const nameMatches = donors.filter(function(donor) {
+		const surname = normalizeMatchText(donor.cognome);
+		const firstNames = normalizeMatchText(donor.nome).split(' ').filter(name => name.length >= 3);
+		const hasPhrase = phrase => (` ${normalizedText} `).includes(` ${phrase} `);
+		return surname && hasPhrase(surname) && firstNames.some(hasPhrase);
+	});
+	const candidates = birthDate
+		? nameMatches.filter(donor => formatDateKey(donor.dataNascita) === birthDate)
+		: nameMatches;
+	return { nameMatches, candidates };
+}
+
+function populateDonorRecord(record, donor) {
+	const configuration = window.AVIS?.data?.configurazione || {};
+	const fileName = `${donor.cognome}-${donor.nome}.${donor.codiceFiscale}.${record.dataReferto || 'ND'}.pdf`;
+	const buildPath = key => {
+		const root = String(configuration[key] || '').replace(/[\\/]+$/, '');
+		return root ? `${root}\\${fileName}` : fileName;
+	};
+	const fileNameCrypt = buildPath('REFERTI.CRYPT.PATH');
+	record.donatore = `${donor.cognome} ${donor.nome}`;
+	record.statoAssociativo = donor.statoAssociativo || '';
+	record.codiceFiscale = donor.codiceFiscale || '';
+	record.dataNascita = formatDateKey(donor.dataNascita).replace(/-/g, '/');
+	const activity = findDonorActivity(record.codiceFiscale, record.dataReferto);
+	const activityType = normalizeMatchText(activity?.Tipo || activity?.['Tipo donazione']).replace(/^DONAZIONE DI\s+/, '');
+	record.tipoReferto = ['SANGUE', 'PLASMA'].includes(activityType)
+		? `Donazione di ${activityType}`
+		: '';
+	record.strutturaReferto = normalizeActivityStructure(activity?.Struttura || activity?.['Punto prelievo']);
+	record.fileName = buildPath('REFERTI.PATH');
+	record.fileNameCrypt = fileNameCrypt;
+	record.passwordUser = generateNumericPassword(fileNameCrypt || fileName);
+	record.passwordOwner = configuration['PDF.OWNER.PASSWORD'] || '';
+	record.richiediDonatore = false;
+}
+
+function selectDonorForPage(recid, donor) {
+	const record = dataOut[recid];
+	if (!record || !donor) return;
+	populateDonorRecord(record, donor);
+	record.log = 'Donatore selezionato manualmente';
+	RenderPageList();
+}
+
+function activityDateKey(value) {
+	if (!(value instanceof Date)) {
+		const match = String(value || '').match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+		if (match) {
+			return `${String(match[3]).padStart(2, '0')}-${String(match[2]).padStart(2, '0')}-${match[1]}`;
+		}
+	}
+	return formatDateKey(value);
+}
+
+function findUniqueActivity(records, codiceFiscale, reportDate) {
+	const targetDate = activityDateKey(reportDate);
+	const matches = records.filter(activity =>
+		String(activity['Codice fiscale'] || '').trim().toUpperCase() === String(codiceFiscale || '').trim().toUpperCase()
+		&& (!targetDate || activityDateKey(activity.Orario || activity.Data) === targetDate)
+	);
+	if (matches.length === 0) return { found: false, activity: null };
+	const uniqueActivities = new Map();
+	matches.forEach(activity => {
+		const key = `${normalizeMatchText(activity.Tipo || activity['Tipo donazione'])}|${normalizeMatchText(activity.Struttura || activity['Punto prelievo'])}`;
+		uniqueActivities.set(key, activity);
+	});
+	return {
+		found: true,
+		activity: uniqueActivities.size === 1 ? matches[0] : null
+	};
+}
+
+function findDonorActivity(codiceFiscale, reportDate) {
+	const getRecords = name => {
+		const records = window.w2ui?.[name]?.records || [];
+		return Array.isArray(records) ? records : Object.values(records);
+	};
+	const donations = window.refertiAttivita?.donazioni || getRecords('gridDonazioni');
+	const bookings = window.refertiAttivita?.prenotazioni || getRecords('gridPrenotazioni');
+	const donation = findUniqueActivity(donations, codiceFiscale, reportDate);
+	if (donation.found) return donation.activity;
+	const booking = findUniqueActivity(bookings, codiceFiscale, reportDate);
+	if (booking.found) return booking.activity;
+	if (!activityDateKey(reportDate)) return null;
+	const uniqueDonation = findUniqueActivity(donations, codiceFiscale, '');
+	if (uniqueDonation.found) return uniqueDonation.activity;
+	return findUniqueActivity(bookings, codiceFiscale, '').activity;
+}
+
+function normalizeActivityStructure(value) {
+	const structure = String(value || '').trim();
+	return normalizeMatchText(structure).includes('BUSNAGO')
+		? 'UDR BUSNAGO'
+		: structure;
+}
+
 /*
  * Estrare il testo da una singola pagina e prova a riconoscerlo
  */
-async function renderPage(num) {
-	//if (num > 5) return(false)
-	if (!dataOut[num]) dataOut[num] = { recid: num }
+async function renderPage(num, worker, donors) {
+	dataOut[num] = { recid: num, pagina: num, log: 'Rendering pagina...' };
+	RenderPageList();
 	let pdfCanvasId = 'pdfCanvas' + num;
-	$("#pdfCanvasContainer").append("<div id='div" + pdfCanvasId + "' style='text-align:center;'><strong>Pagina " + num + " di " + totalPages + "</strong><br/><canvas id='" + pdfCanvasId + "' style='width:625px; border:1px solid black; box-shadow:4px 4px 12px rgba(0,0,0,0.5); border-radius:4px;'></canvas></div>");
+	$("#pdfPages").append("<div id='div" + pdfCanvasId + "' style='text-align:center;'><strong>Pagina " + num + " di " + totalPages + "</strong><br/><canvas id='" + pdfCanvasId + "' style='width:625px; max-width:100%; border:1px solid black; box-shadow:4px 4px 12px rgba(0,0,0,0.5); border-radius:4px;'></canvas></div>");
 	let pdfCanvas = document.getElementById(pdfCanvasId);
 	let ctx = pdfCanvas.getContext("2d");
 
 	const page = await pdfDocJs.getPage(num);
-
 	let scale = 3;
 	let viewport = page.getViewport({ scale });
 
-	// dimensiona il canvas di destinazione
 	pdfCanvas.width = viewport.width;
 	pdfCanvas.height = viewport.height;
 	await page.render({ canvasContext: ctx, viewport }).promise;
 
-	// Canvas nascosto con la pagina intera
-	let pageCanvas = document.createElement("canvas");
-	let pageCtx = pageCanvas.getContext("2d");
-	pageCanvas.width = viewport.width;
-	pageCanvas.height = viewport.height;
-	await page.render({ canvasContext: pageCtx, viewport }).promise;
-
-	dataOut[num].log = "Inizio ricerca testo"
-	RenderPageList()
+	const pageCanvas = pdfCanvas;
 	let yStart = 0;
 	let yEnd = viewport.height / 2;
 
-	// Canvas con l'area ritagliata (iniziale)
 	let cropped = document.createElement("canvas");
 	cropped.width = viewport.width;
-	cropped.height = (yEnd - yStart);
+	cropped.height = yEnd - yStart;
 	cropped.getContext("2d").drawImage(
 		pageCanvas,
-		0, yStart, viewport.width, (yEnd - yStart), // sorgente
-		0, 0, viewport.width, (yEnd - yStart)       // destinazione
+		0, yStart, viewport.width, yEnd - yStart,
+		0, 0, viewport.width, yEnd - yStart
 	);
 
-	//log("Page " + num + " :: Crop area [ " + yStart + " .. " + yEnd + " ]");
-	dataOut[num].log = "Taglio area [ " + yStart + " .. " + yEnd + " ]"
-	RenderPageList()
-	console.log(Tesseract)
-	let result = await Tesseract.recognize(cropped, 'ita', {});
-	result.data.lines.forEach(function(l) {
-		if (l.text.includes("Data di nascita")) yStart = l.bbox.y0 - 10;
-		else if (l.text.includes("Egregio")) yEnd = l.bbox.y1;
+	dataOut[num].log = 'Riconoscimento testo...';
+	RenderPageList();
+	const firstPass = await worker.recognize(cropped);
+	const firstPassLines = firstPass.data.lines || [];
+	const headerReportDate = extractHeaderReportDate(firstPassLines, viewport);
+	firstPassLines.forEach(function(line) {
+		const lineText = normalizeMatchText(line.text);
+		if (lineText.includes('DATA DI NASCITA')) yStart = Math.max(0, line.bbox.y0 - 10);
+		else if (lineText.includes('EGREGIO')) yEnd = line.bbox.y1;
 	});
 
-	// Ritaglio più preciso
+	yEnd = Math.min(viewport.height, Math.max(yStart + 1, yEnd));
 	cropped.width = viewport.width;
-	cropped.height = (yEnd - yStart);
+	cropped.height = yEnd - yStart;
 	cropped.getContext("2d").drawImage(
 		pageCanvas,
-		0, yStart, viewport.width, (yEnd - yStart),
-		0, 0, viewport.width, (yEnd - yStart)
+		0, yStart, viewport.width, yEnd - yStart,
+		0, 0, viewport.width, yEnd - yStart
 	);
-	// Imposta il colore del bordo
 	ctx.strokeStyle = "red";  
 	ctx.lineWidth = 3;        
-	ctx.strokeRect(0, yStart, viewport.width, (yEnd - yStart))
+	ctx.strokeRect(0, yStart, viewport.width, yEnd - yStart);
 
-	dataOut[num].log = "Ricerca testo nell'area [ " + yStart + " .. " + yEnd + " ]";
-	RenderPageList()
-	await ensureTesseract();
-	let ocr = await Tesseract.recognize(cropped, 'ita', {});
-	let text = ocr.data.text;
+	dataOut[num].log = 'Confronto con elenco donatori...';
+	RenderPageList();
+	const ocr = await worker.recognize(cropped);
+	const text = ocr.data.text || '';
+	const { birthDate, reportDate: extractedReportDate } = extractReportDates(text);
+	const reportDate = extractedReportDate || headerReportDate;
+	const { nameMatches, candidates } = findDonorCandidates(text, birthDate, donors);
+	const match = candidates.length === 1 ? candidates[0] : null;
+	const candidateNames = (candidates.length ? candidates : nameMatches)
+		.map(donor => `${donor.cognome} ${donor.nome}`)
+		.join('; ');
+	const reportDateIso = reportDate
+		? `${reportDate.substring(6, 10)}-${reportDate.substring(3, 5)}-${reportDate.substring(0, 2)}`
+		: '';
 
-	// --- Estrazione date ---
-	let dataNascitaMatch = text.match(/Data di nasc..a\s+(\d{2}-\d{2}-\d{4})/);
-	let dataRefertoMatch = text.match(/Data aper.ura\s+(\d{2}-\d{2}-\d{4})/);
-
-	let dataNascita = false
-	if (!dataNascitaMatch) {
-		dataOut[num].log = "Data di nascita non riconoscibile";
-		RenderPageList()
-	} else {
-		dataNascita = dataNascitaMatch[1];
-	}
-	
-	let dataReferto = false
-	if (!dataRefertoMatch) {
-		dataOut[num].log = "Data referto non riconoscibile";
-		RenderPageList()
-	} else {
-		dataReferto = dataRefertoMatch[1];
-	}
-
-	// --- Ricerca donatore ---
-	let match = false;
-	let fileName = 'N/A';
-	dataOut[num].log = "Ricerca testo nell'archivio donatori";
-	Object.values(AVIS.data.donatori).forEach(function(v) {
-		do {
-			if (dataNascita && dataNascita !== moment(v.dataNascita).format('DD-MM-YYYY')) break;
-			if (!text.includes(v.cognome.normalize("NFD").replace(/[\u0300-\u036f]/g, ""))) break;
-			if (!text.includes(v.nome.normalize("NFD").replace(/[\u0300-\u036f]/g, "").substring(0,8))) break;
-			fileName = v.cognome + '-' + v.nome + '.' + v.codiceFiscale + "." + (dataReferto ? moment(dataReferto, 'DD-MM-YYYY').format('YYYY-MM-DD') : 'ND') + ".pdf";
-			match = v;
-		} while (false);
-	});
-	if (match) {
-		// --- Ricerca referto ---
-		let tipoReferto, strutturaReferto = ""
-		do {
-			if (!dataReferto) break
-			if (!match.codiceFiscale) break
-			AVIS.data.donatori[ match.codiceFiscale ].donazioni.lista.forEach(function(v) {
-				if (tipoReferto) return(false)
-				if (moment(v.data).format("DD-MM-YYYY") == dataReferto) {
-					tipoReferto = "Donazione di " + v.tipo
-					strutturaReferto = v.struttura
-				}
-			})
-			AVIS.data.donatori[ match.codiceFiscale ].prenotazioni.lista.forEach(function(v) {
-				if (tipoReferto) return(false)
-				if (moment(v.data).format("DD-MM-YYYY") == dataReferto) {
-					tipoReferto = "Donazione di " + v.tipo
-					strutturaReferto = v.struttura
-				}
-			})
-		} while(false)
-		dataOut[num].pagina = num
-		dataOut[num].donatore = match.cognome + ' ' + match.nome
-		dataOut[num].statoAssociativo = match.statoAssociativo
-		dataOut[num].codiceFiscale = match.codiceFiscale
-		dataOut[num].dataReferto = (dataReferto ? moment(dataReferto, 'DD-MM-YYYY').format("YYYY-MM-DD") : "")
-		dataOut[num].dataNascita = moment(dataNascita, 'DD-MM-YYYY').format("DD/MM/YYYY")
-		dataOut[num].tipoReferto = tipoReferto
-		dataOut[num].strutturaReferto = strutturaReferto
-		dataOut[num].donazioniSangue = match.donazioni.conteggio[ 'SANGUE' ]
-		dataOut[num].donazioniPlasma = match.donazioni.conteggio[ 'PLASMA' ]
-		dataOut[num].prenotazione = match.donazioni.prenotazioni
-		dataOut[num].fileName = AVIS.data.configurazione['REFERTI.PATH'].replace('/\\+$','') + '\\' + fileName
-		dataOut[num].fileNameCrypt = AVIS.data.configurazione['REFERTI.CRYPT.PATH'].replace('/\\+$','') + '\\' + fileName
-		dataOut[num].passwordUser = generateNumericPassword(dataOut[num].fileNameCrypt)
-		dataOut[num].passwordOwner = "AVIScomunale123"
-		dataOut[num].log = 'Riconoscimento completato'
-	} else {
-		dataOut[num].log = 'Donatore non identificato'
-	}
+	dataOut[num] = {
+		recid: num,
+		pagina: num,
+		log: match
+			? birthDate
+				? 'Corrispondenza trovata'
+				: 'Corrispondenza per nome; data di nascita non riconosciuta'
+			: candidates.length > 1
+				? `Corrispondenza ambigua: ${candidates.length} donatori`
+				: nameMatches.length > 0 && birthDate
+					? 'Data di nascita non corrispondente'
+					: 'Donatore non identificato',
+		donatore: match ? `${match.cognome} ${match.nome}` : candidateNames,
+		statoAssociativo: match ? match.statoAssociativo : '',
+		codiceFiscale: match ? match.codiceFiscale : '',
+		dataNascita: birthDate
+			? birthDate.replace(/-/g, '/')
+			: match
+				? formatDateKey(match.dataNascita).replace(/-/g, '/')
+				: '',
+		dataReferto: reportDateIso,
+		tipoReferto: '',
+		strutturaReferto: '',
+		donazioniSangue: '',
+		donazioniPlasma: '',
+		prenotazione: '',
+		fileName: '',
+		fileNameCrypt: '',
+		passwordUser: '',
+		passwordOwner: '',
+		richiediDonatore: !match
+	};
+	if (match) populateDonorRecord(dataOut[num], match);
 	RenderPageList();
 }
 /*

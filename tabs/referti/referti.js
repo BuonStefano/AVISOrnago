@@ -2,7 +2,8 @@ class Referto {
 	data = {}
 	constructor(data) {
 		const element = document.getElementById('pdfCanvas' + data.pagina);
-		if (element) element.scrollIntoView({ behavior: "smooth", block: "start" });
+		if (typeof window.scrollToPdfPage === 'function') window.scrollToPdfPage(data.pagina);
+		else if (element) element.scrollIntoView({ behavior: "smooth", block: "start" });
 		$('#refertiPopup').dialog('open').parent().css("z-index", 9999)
 		this.data = data
 		this.data.passwordOwner = AVIS.data.configurazione['PDF.OWNER.PASSWORD']
