@@ -8,7 +8,10 @@
 	<!-- x -->
 	<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 	<!-- jQuery -->
-	<script src="https://cdn.jsdelivr.net/npm/jquery@4.1.0/dist/jquery.min.js"></script>
+	<script src="https://cdn.jsdelivr.net/npm/jquery@3.7.1/dist/jquery.min.js"></script>
+	<!-- jQuery UI -->
+	<link rel="stylesheet" href="https://code.jquery.com/ui/1.14.1/themes/base/jquery-ui.css">
+	<script src="https://code.jquery.com/ui/1.14.1/jquery-ui.min.js"></script>
 	<!-- w2ui -->
 	<link rel="stylesheet" type="text/css" href="https://cdn.jsdelivr.net/gh/vitmalina/w2ui@master/dist/w2ui.min.css">
 	<script type='text/javascript' src='./lib/w2ui.es6.min.js?globals'></script>
@@ -37,24 +40,34 @@
 		#dataTabs {
 			padding: 8px 12px 0;
 			background: #f8fafc;
-			border-bottom: 1px solid #e2e8f0;
+			border: 1px solid #dbe3ec;
 		}
-		#dataTabs .w2ui-tabs { border: 0; background: transparent; }
-		#dataTabs .w2ui-tab {
-			min-height: 40px;
+		#dataTabs .ui-tabs-nav {
+			padding: 0;
+			border: 0;
+			border-bottom: 1px solid #e2e8f0;
+			border-radius: 0;
+			background: transparent;
+		}
+		#dataTabs .ui-tabs-tab {
 			margin-right: 4px;
 			border: 0;
 			border-radius: 8px 8px 0 0;
+			background: transparent;
+		}
+		#dataTabs .ui-tabs-anchor {
 			color: #475569;
 			font-weight: 600;
 			transition: background-color .15s ease, color .15s ease;
 		}
-		#dataTabs .w2ui-tab:hover:not(.active) { background: #e8eef5; color: #0f172a; }
-		#dataTabs .w2ui-tab.active {
+		#dataTabs .ui-tabs-tab:hover:not(.ui-tabs-active) { background: #e8eef5; }
+		#dataTabs .ui-tabs-tab:hover:not(.ui-tabs-active) .ui-tabs-anchor { color: #0f172a; }
+		#dataTabs .ui-tabs-tab.ui-tabs-active {
 			background: #fff;
-			color: #0f766e;
 			box-shadow: inset 0 -3px 0 #0f766e;
 		}
+		#dataTabs .ui-tabs-active .ui-tabs-anchor { color: #0f766e; }
+		#dataTabs .ui-tabs-panel { padding: 0; }
 		.data-browser-grid { height: 500px; background: #fff; }
 	</style>
 </head>
@@ -102,28 +115,11 @@ $(function() {
 		records: []
 	})
 	const gridsByTab = {
-		donatori: { grid: gridDonatori, elementId: 'gridDonatori' },
-		donazioni: { grid: gridDonazioni, elementId: 'gridDonazioni' },
-		prenotazioni: { grid: gridPrenotazioni, elementId: 'gridPrenotazioni' },
-		combine: { grid: gridCombine, elementId: 'gridCombine' }
+		tabDonatori: gridDonatori,
+		tabDonazioni: gridDonazioni,
+		tabPrenotazioni: gridPrenotazioni,
+		tabCombine: gridCombine
 	}
-	const tabs = new w2tabs({
-		name: 'dataTabs',
-		box: '#dataTabs',
-		active: 'donatori',
-		tabs: [
-			{ id: 'donatori', text: 'Donatori' },
-			{ id: 'donazioni', text: 'Donazioni' },
-			{ id: 'prenotazioni', text: 'Prenotazioni' },
-			{ id: 'combine', text: 'Donatori + prenotazioni' }
-		],
-		onClick(event) {
-			Object.entries(gridsByTab).forEach(function([tabId, item]) {
-				document.getElementById(item.elementId).style.display = event.target === tabId ? '' : 'none';
-			});
-			gridsByTab[event.target].grid.refresh();
-		}
-	})
 	gridDonatori.lock('Get remote data...', true)
 	gridDonazioni.lock('Get remote data...', true)
 	gridPrenotazioni.lock('Get remote data...', true)
@@ -394,13 +390,37 @@ $(function() {
 		stato.textContent = 'Impossibile caricare i file Excel dal server.';
 	});
 })
+$(function() {
+	$("#dataTabs").tabs({
+		activate: function(event, ui) {
+			const activeGrid = gridsByTab[ui.newPanel.attr('id')];
+			if (activeGrid) activeGrid.refresh();
+		}
+	})
+	$.ajax({
+		url: 'tabs/referti/index.html',
+		dataType: 'html'
+	}).done(function(html) {
+		$('#tabReferti').html(html);
+	}).fail(function(xhr, status, error) {
+		console.error('Impossibile caricare il contenuto del tab Referti:', status, error);
+		$('#tabReferti').html('<p>Impossibile caricare il contenuto del tab Referti.</p>');
+	});
+})
 </script>
-<div class='data-browser'>
-	<div id='dataTabs'></div>
-	<div id='gridDonatori' class='data-browser-grid'></div>
-	<div id='gridDonazioni' class='data-browser-grid' style='display:none'></div>
-	<div id='gridPrenotazioni' class='data-browser-grid' style='display:none'></div>
-	<div id='gridCombine' class='data-browser-grid' style='display:none'></div>
+<div id='dataTabs' class='data-browser'>
+	<ul>
+		<li><a href='#tabDonatori'>Donatori</a></li>
+		<li><a href='#tabDonazioni'>Donazioni</a></li>
+		<li><a href='#tabPrenotazioni'>Prenotazioni</a></li>
+		<li><a href='#tabCombine'>Donatori + prenotazioni</a></li>
+		<li><a href='#tabReferti'>Referti</a></li>
+	</ul>
+	<div id='tabDonatori'><div id='gridDonatori' class='data-browser-grid'></div></div>
+	<div id='tabDonazioni'><div id='gridDonazioni' class='data-browser-grid'></div></div>
+	<div id='tabPrenotazioni'><div id='gridPrenotazioni' class='data-browser-grid'></div></div>
+	<div id='tabCombine'><div id='gridCombine' class='data-browser-grid'></div></div>
+	<div id='tabReferti'></div>
 </div>
 </body>
 </html>

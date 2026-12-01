@@ -1,0 +1,318 @@
+<script src="/tabs/referti/referti.js"></script>
+<script type="text/javascript">
+if (typeof Tesseract === 'undefined') {
+	document.write('<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"><\/script>');
+}
+</script>
+
+
+<div class="container">
+	<div id="pdfCanvasContainer" class="colonna sinistra">
+		<input type="file" id="fileInput" />
+	</div>
+	<div id="refertiContainer" class="colonna destra"></div>
+</div>
+<div id='refertiPopup'>
+	<ul>
+		<li><a href="#dettaglioReferto" name="tabDettaglio">Dettaglio referto</a></li>
+		<li name="tabMail"><a href="#mailReferto">Mail</a></li>
+		<li name="tabWhatsapp"><a href="#whatsappReferto">Whatsapp</a></li>
+	</ul>
+	<div id="dettaglioReferto"></div>
+	<div id="mailReferto"></div>
+	<div id="whatsappReferto"></div>
+</div>
+<script>
+/*
+ * Variable declaration
+ */
+let pdfDocJs = null;
+let pageNum = 1;
+let totalPages = 0;
+let dataOut = {};
+
+let pdfArrayBuffer = null;
+let pdflibArrayBuffer = null;
+let fileReader = new FileReader();
+let tesseractLoadingPromise = null;
+function ensureTesseract() {
+	if (window.Tesseract) return Promise.resolve(window.Tesseract);
+	if (tesseractLoadingPromise) return tesseractLoadingPromise;
+
+tesseractLoadingPromise = new Promise((resolve, reject) => {
+		const script = document.createElement('script');
+		script.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
+		script.onload = () => {
+			if (window.Tesseract) resolve(window.Tesseract);
+			else reject(new Error('Tesseract loaded but not available'));
+		};
+		script.onerror = () => reject(new Error('Failed to load Tesseract.js'));
+		document.head.appendChild(script);
+	});
+	return tesseractLoadingPromise;
+}
+/*
+ * Init
+ */
+$(function() {
+	$('#refertiPopup').tabs().dialog({
+		modal: true,
+		width: 750,
+		height: 800,
+		autoOpen: false,
+		title: 'Referto'
+	})
+	new w2grid({
+		name: 'refertiContainer',
+		box: '#refertiContainer',
+		records: [],
+		columns: [
+			{ field:'recid', text:'Pag', min:40, size:40 },
+			{ field:'log', text:'log', min:40, size:100 },
+			{ field:'donatore', text:'Donatore', min:150 },
+			{ field:'statoAssociativo', text:'Stato Associativo', min:100 },
+			{ field:'codiceFiscale', text:'Codice Fiscale', min:150 },
+			{ field:'dataNascita', text:'Data di Nascita', min:100 },
+			{ field:'dataReferto', text:'Data Referto', min:100 },
+			{ field:'tipoReferto', text:'Referto', min:100 },
+			{ field:'strutturaReferto', text:'Struttura', min:100 },
+			{ field:'fileName', text:'Nome File', min:100 },
+			{ field:'fileNameCrypt', text:'Nome File Criptato', min:200 },
+			{ field:'passwordUser', text:'Password Utente', min:40 },
+			{ field:'passwordOwner', text:'Password Proprietario', min:40 }
+		],
+		show: { selectColumn: false },
+		multiSelect: true,
+		selectType: 'cell',     // 🔹 abilita selezione cella
+		keyboard: true,
+		onClick(event) {
+			this.showPopoup(event.detail.recid)
+		},
+		showPopoup(page) {
+			let detail = this.get(page)
+			if (!detail) return(false)
+			r = new Referto( detail )
+		}
+	})
+	$('#refertiContainer').width('100%')
+	$('#refertiContainer').height('90%')
+	/*
+	 * Carica e visualizza il PDF
+	 */
+	document.getElementById("fileInput").addEventListener("change", async (e) => {
+		const file = e.target.files[0];
+		if (!file) return;
+		fileReader.onload = async function() {
+			pdflibArrayBuffer = this.result.slice(0);
+			pdfArrayBuffer = new Uint8Array(this.result);
+			pdfDocJs = await pdfjsLib.getDocument(pdfArrayBuffer).promise;
+			totalPages = pdfDocJs.numPages;
+
+			let tasks = [];
+			for (let i = 1; i <= totalPages; i++) {
+				tasks.push(renderPage(i));
+			}
+			await Promise.all(tasks);
+		};
+		fileReader.readAsArrayBuffer(file);
+	});
+})
+/*
+ * Data una stringa, genera una password numerica della lunghezza richiesta
+ */
+function generateNumericPassword(input, length = 6) {
+	let hash = 0;
+	for (let i = 0; i < input.length; i++) {
+		hash = ((hash << 5) - hash) + input.charCodeAt(i);
+		hash |= 0; // Converte in 32 bit
+	}
+	let digits = Math.abs(hash).toString();
+	return digits.padStart(length, '0').substring(0, length);
+}
+
+/*
+ * Estrare il testo da una singola pagina e prova a riconoscerlo
+ */
+async function renderPage(num) {
+	//if (num > 5) return(false)
+	if (!dataOut[num]) dataOut[num] = { recid: num }
+	let pdfCanvasId = 'pdfCanvas' + num;
+	$("#pdfCanvasContainer").append("<div id='div" + pdfCanvasId + "' style='text-align:center;'><strong>Pagina " + num + " di " + totalPages + "</strong><br/><canvas id='" + pdfCanvasId + "' style='width:625px; border:1px solid black; box-shadow:4px 4px 12px rgba(0,0,0,0.5); border-radius:4px;'></canvas></div>");
+	let pdfCanvas = document.getElementById(pdfCanvasId);
+	let ctx = pdfCanvas.getContext("2d");
+
+	const page = await pdfDocJs.getPage(num);
+
+	let scale = 3;
+	let viewport = page.getViewport({ scale });
+
+	// dimensiona il canvas di destinazione
+	pdfCanvas.width = viewport.width;
+	pdfCanvas.height = viewport.height;
+	await page.render({ canvasContext: ctx, viewport }).promise;
+
+	// Canvas nascosto con la pagina intera
+	let pageCanvas = document.createElement("canvas");
+	let pageCtx = pageCanvas.getContext("2d");
+	pageCanvas.width = viewport.width;
+	pageCanvas.height = viewport.height;
+	await page.render({ canvasContext: pageCtx, viewport }).promise;
+
+	dataOut[num].log = "Inizio ricerca testo"
+	RenderPageList()
+	let yStart = 0;
+	let yEnd = viewport.height / 2;
+
+	// Canvas con l'area ritagliata (iniziale)
+	let cropped = document.createElement("canvas");
+	cropped.width = viewport.width;
+	cropped.height = (yEnd - yStart);
+	cropped.getContext("2d").drawImage(
+		pageCanvas,
+		0, yStart, viewport.width, (yEnd - yStart), // sorgente
+		0, 0, viewport.width, (yEnd - yStart)       // destinazione
+	);
+
+	//log("Page " + num + " :: Crop area [ " + yStart + " .. " + yEnd + " ]");
+	dataOut[num].log = "Taglio area [ " + yStart + " .. " + yEnd + " ]"
+	RenderPageList()
+	console.log(Tesseract)
+	let result = await Tesseract.recognize(cropped, 'ita', {});
+	result.data.lines.forEach(function(l) {
+		if (l.text.includes("Data di nascita")) yStart = l.bbox.y0 - 10;
+		else if (l.text.includes("Egregio")) yEnd = l.bbox.y1;
+	});
+
+	// Ritaglio più preciso
+	cropped.width = viewport.width;
+	cropped.height = (yEnd - yStart);
+	cropped.getContext("2d").drawImage(
+		pageCanvas,
+		0, yStart, viewport.width, (yEnd - yStart),
+		0, 0, viewport.width, (yEnd - yStart)
+	);
+	// Imposta il colore del bordo
+	ctx.strokeStyle = "red";  
+	ctx.lineWidth = 3;        
+	ctx.strokeRect(0, yStart, viewport.width, (yEnd - yStart))
+
+	dataOut[num].log = "Ricerca testo nell'area [ " + yStart + " .. " + yEnd + " ]";
+	RenderPageList()
+	await ensureTesseract();
+	let ocr = await Tesseract.recognize(cropped, 'ita', {});
+	let text = ocr.data.text;
+
+	// --- Estrazione date ---
+	let dataNascitaMatch = text.match(/Data di nasc..a\s+(\d{2}-\d{2}-\d{4})/);
+	let dataRefertoMatch = text.match(/Data aper.ura\s+(\d{2}-\d{2}-\d{4})/);
+
+	let dataNascita = false
+	if (!dataNascitaMatch) {
+		dataOut[num].log = "Data di nascita non riconoscibile";
+		RenderPageList()
+	} else {
+		dataNascita = dataNascitaMatch[1];
+	}
+	
+	let dataReferto = false
+	if (!dataRefertoMatch) {
+		dataOut[num].log = "Data referto non riconoscibile";
+		RenderPageList()
+	} else {
+		dataReferto = dataRefertoMatch[1];
+	}
+
+	// --- Ricerca donatore ---
+	let match = false;
+	let fileName = 'N/A';
+	dataOut[num].log = "Ricerca testo nell'archivio donatori";
+	Object.values(AVIS.data.donatori).forEach(function(v) {
+		do {
+			if (dataNascita && dataNascita !== moment(v.dataNascita).format('DD-MM-YYYY')) break;
+			if (!text.includes(v.cognome.normalize("NFD").replace(/[\u0300-\u036f]/g, ""))) break;
+			if (!text.includes(v.nome.normalize("NFD").replace(/[\u0300-\u036f]/g, "").substring(0,8))) break;
+			fileName = v.cognome + '-' + v.nome + '.' + v.codiceFiscale + "." + (dataReferto ? moment(dataReferto, 'DD-MM-YYYY').format('YYYY-MM-DD') : 'ND') + ".pdf";
+			match = v;
+		} while (false);
+	});
+	if (match) {
+		// --- Ricerca referto ---
+		let tipoReferto, strutturaReferto = ""
+		do {
+			if (!dataReferto) break
+			if (!match.codiceFiscale) break
+			AVIS.data.donatori[ match.codiceFiscale ].donazioni.lista.forEach(function(v) {
+				if (tipoReferto) return(false)
+				if (moment(v.data).format("DD-MM-YYYY") == dataReferto) {
+					tipoReferto = "Donazione di " + v.tipo
+					strutturaReferto = v.struttura
+				}
+			})
+			AVIS.data.donatori[ match.codiceFiscale ].prenotazioni.lista.forEach(function(v) {
+				if (tipoReferto) return(false)
+				if (moment(v.data).format("DD-MM-YYYY") == dataReferto) {
+					tipoReferto = "Donazione di " + v.tipo
+					strutturaReferto = v.struttura
+				}
+			})
+		} while(false)
+		dataOut[num].pagina = num
+		dataOut[num].donatore = match.cognome + ' ' + match.nome
+		dataOut[num].statoAssociativo = match.statoAssociativo
+		dataOut[num].codiceFiscale = match.codiceFiscale
+		dataOut[num].dataReferto = (dataReferto ? moment(dataReferto, 'DD-MM-YYYY').format("YYYY-MM-DD") : "")
+		dataOut[num].dataNascita = moment(dataNascita, 'DD-MM-YYYY').format("DD/MM/YYYY")
+		dataOut[num].tipoReferto = tipoReferto
+		dataOut[num].strutturaReferto = strutturaReferto
+		dataOut[num].donazioniSangue = match.donazioni.conteggio[ 'SANGUE' ]
+		dataOut[num].donazioniPlasma = match.donazioni.conteggio[ 'PLASMA' ]
+		dataOut[num].prenotazione = match.donazioni.prenotazioni
+		dataOut[num].fileName = AVIS.data.configurazione['REFERTI.PATH'].replace('/\\+$','') + '\\' + fileName
+		dataOut[num].fileNameCrypt = AVIS.data.configurazione['REFERTI.CRYPT.PATH'].replace('/\\+$','') + '\\' + fileName
+		dataOut[num].passwordUser = generateNumericPassword(dataOut[num].fileNameCrypt)
+		dataOut[num].passwordOwner = "AVIScomunale123"
+		dataOut[num].log = 'Riconoscimento completato'
+	} else {
+		dataOut[num].log = 'Donatore non identificato'
+	}
+	RenderPageList();
+}
+/*
+ * Salva la pagina su file
+ */
+async function salvaPagina(num) {
+	detail = w2ui['refertiContainer'].get(num)
+	// (opzionale) Scroll animato
+	let pdfDoc = await PDFLib.PDFDocument.load(pdflibArrayBuffer);
+	let nuovoPdf = await PDFLib.PDFDocument.create();
+
+	// Copio la pagina 2 (indice 1)
+	const [pagina] = await nuovoPdf.copyPages(pdfDoc, [ (num - 1) ]);
+	nuovoPdf.addPage(pagina);
+
+	// Salvo il nuovo PDF
+	let pdfBytes = await nuovoPdf.save();
+	
+	const formData = new FormData();
+	formData.append('file', new Blob([pdfBytes], { type: 'application/pdf' }), 'pagina.pdf');
+	Object.keys(detail).forEach(function(k) {
+		formData.append(k, detail[k]);
+	})
+	fetch('./php/salva.pdf.php', {
+		method: 'POST',
+		body: formData
+	})
+	.then(response => response.text())
+	.then(data => {
+		console.log(data)
+		console.log(JSON.parse(data));
+	})
+}
+/*
+ * Popola la tabella con le pagine scansionate ed il riconoscimento del testo contenuto
+ */
+function RenderPageList() {
+	w2ui['refertiContainer'].records = Object.values(dataOut);
+	w2ui['refertiContainer'].refresh()
+}
+</script>
