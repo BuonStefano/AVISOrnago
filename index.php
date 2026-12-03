@@ -81,6 +81,7 @@
 <script>
 const input = document.getElementById('file');
 const stato = document.getElementById('stato');
+let gridsByTab = {};
 
 $(function() {
 	console.log('read xls files')
@@ -111,7 +112,7 @@ $(function() {
 		box: '#gridPrenotazioni',
 		records: []
 	})
-	const gridsByTab = {
+	gridsByTab = {
 		tabDonatori: gridDonatori,
 		tabDonazioni: gridDonazioni,
 		tabPrenotazioni: gridPrenotazioni

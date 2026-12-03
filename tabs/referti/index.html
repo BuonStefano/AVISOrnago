@@ -3,9 +3,29 @@
 <style>
 	#refertiLayout {
 		display: grid;
-		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-		gap: 1rem;
+		grid-template-columns: minmax(0, var(--referti-left-width, 1fr)) 10px minmax(0, 1fr);
+		gap: 0.5rem;
 		align-items: start;
+	}
+	#refertiSplitter {
+		align-self: stretch;
+		min-height: 350px;
+		cursor: col-resize;
+		touch-action: none;
+		outline: none;
+	}
+	#refertiSplitter::after {
+		display: block;
+		width: 2px;
+		height: 100%;
+		margin: 0 auto;
+		background: #bbb;
+		content: "";
+	}
+	#refertiSplitter:hover::after,
+	#refertiSplitter:focus-visible::after,
+	#refertiSplitter.is-dragging::after {
+		background: #337ab7;
 	}
 	#pdfCanvasContainer {
 		height: 75vh;
@@ -25,6 +45,10 @@
 	@media (max-width: 800px) {
 		#refertiLayout {
 			grid-template-columns: minmax(0, 1fr);
+			gap: 1rem;
+		}
+		#refertiSplitter {
+			display: none;
 		}
 	}
 </style>
@@ -35,6 +59,7 @@
 		<div id="refertiStatus" role="status" aria-live="polite"></div>
 		<div id="pdfPages"></div>
 	</div>
+	<div id="refertiSplitter" role="separator" aria-label="Ridimensiona anteprima PDF e tabella" aria-orientation="vertical" aria-controls="pdfCanvasContainer refertiContainer" tabindex="0"></div>
 	<div id="refertiContainer" class="colonna destra"></div>
 </div>
 <div id='refertiPopup'>
@@ -84,6 +109,7 @@ function ensureTesseract() {
  * Init
  */
 $(function() {
+	initRefertiSplitter();
 	$('#refertiPopup').tabs().dialog({
 		modal: true,
 		width: 750,
@@ -91,6 +117,7 @@ $(function() {
 		autoOpen: false,
 		title: 'Referto'
 	})
+	let donorClickTimer = null;
 	new w2grid({
 		name: 'refertiContainer',
 		box: '#refertiContainer',
@@ -107,6 +134,15 @@ $(function() {
 						return `<input type="text" class="refertiDonorSearch" data-recid="${Number(record.recid)}" placeholder="Cerca donatore..." aria-label="Cerca donatore per nome o codice fiscale" autocomplete="off" style="width:100%; box-sizing:border-box;">`;
 					}
 					return record.donatore || '';
+				}
+			},
+			{
+				field: 'referto',
+				text: 'Referto',
+				min: 80,
+				render(record) {
+					if (!record.codiceFiscale) return '';
+					return `<a href="#" class="refertiOpenReport" data-recid="${Number(record.recid)}">Apri</a>`;
 				}
 			},
 			{ field:'statoAssociativo', text:'Stato Associativo', min:100 },
@@ -126,10 +162,44 @@ $(function() {
 		keyboard: true,
 		onClick(event) {
 			const detail = this.get(event.detail.recid);
+			const field = this.columns[event.detail.column]?.field;
 			if (detail) scrollToPdfPage(detail.pagina || event.detail.recid);
-			if (detail && window.AVIS?.data?.configurazione && window.AVIS?.data?.donatori?.[detail.codiceFiscale]) {
-				this.showPopup(event.detail.recid);
+			if (donorClickTimer) {
+				clearTimeout(donorClickTimer);
+				donorClickTimer = null;
 			}
+			console.log('click', event.detail.recid, field)
+			if (detail && window.AVIS?.data?.configurazione && getRefertiDonor(detail.codiceFiscale)) {
+				if (field === 'donatore') {
+					donorClickTimer = setTimeout(() => {
+						donorClickTimer = null;
+						this.showPopup(event.detail.recid);
+					}, 350);
+				} else {
+					this.showPopup(event.detail.recid);
+				}
+			}
+		},
+		onDblClick(event) {
+			if (this.columns[event.detail.column]?.field !== 'donatore') return;
+			if (event.detail.originalEvent?.target?.closest('.refertiDonorSearch')) {
+				event.preventDefault();
+				return;
+			}
+			event.preventDefault();
+			if (donorClickTimer) {
+				clearTimeout(donorClickTimer);
+				donorClickTimer = null;
+			}
+			const record = this.get(event.detail.recid);
+			if (!record) return;
+			record.richiediDonatore = true;
+			this.refresh();
+			const input = this.box.querySelector(`.refertiDonorSearch[data-recid="${Number(record.recid)}"]`);
+			if (!input) return;
+			input.value = record.donatore || '';
+			input.focus();
+			input.select();
 		},
 		showPopup(page) {
 			let detail = this.get(page)
@@ -137,6 +207,18 @@ $(function() {
 			r = new Referto( detail )
 		}
 	})
+	document.getElementById('refertiContainer').addEventListener('click', event => {
+		const link = event.target.closest('.refertiOpenReport');
+		if (!link) return;
+		event.preventDefault();
+		event.stopPropagation();
+		const record = w2ui.refertiContainer.get(Number(link.dataset.recid));
+		if (!record || !window.AVIS?.data?.configurazione || !getRefertiDonor(record.codiceFiscale)) {
+			setRefertiStatus('Impossibile aprire il referto: selezionare un donatore valido.');
+			return;
+		}
+		w2ui.refertiContainer.showPopup(record.recid);
+	}, true);
 	$('#refertiContainer')
 		.on('focus', '.refertiDonorSearch', function() {
 			const input = $(this);
@@ -150,11 +232,14 @@ $(function() {
 							`${donor.cognome} ${donor.nome} ${donor.codiceFiscale}`
 						);
 						return searchTerms.every(term => searchable.includes(term));
-					}).slice(0, 20).map(donor => ({
-						label: `${donor.cognome} ${donor.nome} — ${donor.codiceFiscale}`,
-						value: `${donor.cognome} ${donor.nome}`,
-						donor
-					}));
+					}).slice(0, 20).map(donor => {
+						const birthDate = formatDateKey(donor.dataNascita).replace(/-/g, '/');
+						return {
+							label: `${donor.cognome} ${donor.nome} — ${birthDate ? `Data nascita: ${birthDate} — ` : ''}Codice fiscale: ${donor.codiceFiscale}`,
+							value: `${donor.cognome} ${donor.nome}`,
+							donor
+						};
+					});
 					response(matches);
 				},
 				select(event, ui) {
@@ -261,6 +346,74 @@ function generateNumericPassword(input, length = 6) {
 function setRefertiStatus(message) {
 	const status = document.getElementById('refertiStatus');
 	if (status) status.textContent = message;
+}
+
+function initRefertiSplitter() {
+	const layout = document.getElementById('refertiLayout');
+	const splitter = document.getElementById('refertiSplitter');
+	if (!layout || !splitter) return;
+
+	const minimumPaneWidth = 240;
+	const gapWidth = () => parseFloat(getComputedStyle(layout).columnGap) || 0;
+	const availableWidth = () => layout.clientWidth - splitter.offsetWidth - 2 * gapWidth();
+	const setLeftWidth = width => {
+		const available = availableWidth();
+		if (available < minimumPaneWidth * 2) return;
+		const maximum = available - minimumPaneWidth;
+		const leftWidth = Math.max(minimumPaneWidth, Math.min(width, maximum));
+		layout.style.setProperty('--referti-left-width', `${leftWidth}px`);
+		splitter.setAttribute('aria-valuemin', String(minimumPaneWidth));
+		splitter.setAttribute('aria-valuemax', String(maximum));
+		splitter.setAttribute('aria-valuenow', String(Math.round(leftWidth)));
+	};
+	const resizeGrid = () => {
+		window.w2ui?.refertiContainer?.resize();
+	};
+	const resizeFromPointer = event => {
+		const bounds = layout.getBoundingClientRect();
+		setLeftWidth(event.clientX - bounds.left - gapWidth() - splitter.offsetWidth / 2);
+	};
+
+	const columns = getComputedStyle(layout).gridTemplateColumns.split(' ');
+	setLeftWidth(parseFloat(columns[0]) || availableWidth() / 2);
+	splitter.addEventListener('pointerdown', event => {
+		if (event.button !== 0 || splitter.getClientRects().length === 0) return;
+		splitter.classList.add('is-dragging');
+		splitter.setPointerCapture(event.pointerId);
+		resizeFromPointer(event);
+	});
+	splitter.addEventListener('pointermove', event => {
+		if (splitter.hasPointerCapture(event.pointerId)) resizeFromPointer(event);
+	});
+	const finishPointerResize = event => {
+		if (!splitter.hasPointerCapture(event.pointerId)) return;
+		splitter.releasePointerCapture(event.pointerId);
+		splitter.classList.remove('is-dragging');
+		resizeGrid();
+	};
+	splitter.addEventListener('pointerup', finishPointerResize);
+	splitter.addEventListener('pointercancel', finishPointerResize);
+	splitter.addEventListener('keydown', event => {
+		const available = availableWidth();
+		if (available < minimumPaneWidth * 2) return;
+		const columns = getComputedStyle(layout).gridTemplateColumns.split(' ');
+		const currentWidth = parseFloat(columns[0]) || available / 2;
+		const step = event.shiftKey ? 40 : 16;
+		let nextWidth;
+		if (event.key === 'ArrowLeft') nextWidth = currentWidth - step;
+		else if (event.key === 'ArrowRight') nextWidth = currentWidth + step;
+		else if (event.key === 'Home') nextWidth = minimumPaneWidth;
+		else if (event.key === 'End') nextWidth = available - minimumPaneWidth;
+		else return;
+		event.preventDefault();
+		setLeftWidth(nextWidth);
+		resizeGrid();
+	});
+	window.addEventListener('resize', () => {
+		if (splitter.getClientRects().length === 0) return;
+		const columns = getComputedStyle(layout).gridTemplateColumns.split(' ');
+		setLeftWidth(parseFloat(columns[0]) || availableWidth() / 2);
+	});
 }
 
 function scrollToPdfPage(pageNumber) {

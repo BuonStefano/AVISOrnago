@@ -1,3 +1,10 @@
+function getRefertiDonor(codiceFiscale) {
+	const target = String(codiceFiscale || '').trim().toUpperCase();
+	return (window.refertiDonatori || []).find(donor =>
+		String(donor.codiceFiscale || '').trim().toUpperCase() === target
+	) || null;
+}
+
 class Referto {
 	data = {}
 	constructor(data) {
@@ -144,7 +151,8 @@ class Referto {
 		let self = this
 		salvaPagina(self.data.pagina)
 		let scelteUtente = self.data.scelteUtente
-		let donatore = AVIS.data.donatori[ self.data.codiceFiscale ]
+		let donatore = getRefertiDonor(self.data.codiceFiscale)
+		if (!donatore) throw new Error(`Donatore ${self.data.codiceFiscale} non trovato.`);
 		let soggetto = "[ RISERVATA & PERSONALE ] Referto di idoneit&agrave; " + 
 			"della " + scelteUtente.tipoReferto + " " +
 			"del " + moment(scelteUtente.dataReferto, "YYYY-MM-DD").format("DD/MM/YYYY")
@@ -163,7 +171,7 @@ class Referto {
 		messaggio += "AVIS " + AVIS.data.configurazione['AVIS'] + "\n\n"
 		messaggio += "Allegato: " + self.data.fileNameCrypt.split("\\").pop() + "\n"
 		let html = "<table id='mailForm' style='font-family:OpenSans; font-size:12px; width:100%;'>"
-		html += "<tr><td style='width:75px;'>To:</td><td style='width:550px;' name='mailRefertoTo' contenteditable='true'>" + donatore.recapiti.eMail + "</td></tr>";
+		html += "<tr><td style='width:75px;'>To:</td><td style='width:550px;' name='mailRefertoTo' contenteditable='true'>" + donatore.eMail + "</td></tr>";
 		html += "<tr><td style='width:75px;'>Soggetto:</td><td style='width:550px;' name='mailRefertoSoggetto' contenteditable='true'>" + soggetto + "</td></tr>";
 		html += "<tr><td style='width:75px;'>Messaggio:</td><td style='width:550px; white-space: pre-line;' name='mailRefertoMessaggio' contenteditable='true'>" + messaggio + "</td></tr>";
 		html += "<tr><td style='width:75px;'>Allegato:</td><td style='width:550px;' name='mailRefertoAllegato' contenteditable='true'>" + self.data.fileNameCrypt + "</td></tr>";
@@ -177,7 +185,8 @@ class Referto {
 	htmlWhatsappReferto() {
 		let self = this
 		let scelteUtente = self.data.scelteUtente
-		let donatore = AVIS.data.donatori[ self.data.codiceFiscale ]
+		let donatore = getRefertiDonor(self.data.codiceFiscale)
+		if (!donatore) throw new Error(`Donatore ${self.data.codiceFiscale} non trovato.`);
 		let now = moment();
 		let whatsappMessage = "Ciao " + ucfirst(donatore.nome) + ".\n"
 		if (now.hours() >= 22 || now.hours() < 6) whatsappMessage += "Perdona l'orario in cui ti scrivo.\n\n"
@@ -186,7 +195,7 @@ class Referto {
 		} else {
 			whatsappMessage += "Ti scrivo perché abbiamo ricevuto il referto di idoneità "
 		}
-		whatsappMessage += "*" + scelteUtente.tipoReferto + "* di _" + moment(scelteUtente.dataReferto).format("dddd LL") + "_ presso l'_" + scelteUtente.strutturaReferto + "_ e che ti ho spedito via mail all'indirizzo " + donatore.recapiti.eMail + ".\n\n"
+		whatsappMessage += "*" + scelteUtente.tipoReferto + "* di _" + moment(scelteUtente.dataReferto).format("dddd LL") + "_ presso l'_" + scelteUtente.strutturaReferto + "_ e che ti ho spedito via mail all'indirizzo " + donatore.eMail + ".\n\n"
 		
 		whatsappMessage += "Questo referto accompagna l'esito dello stesso prelievo che hai invece trovato sul tuo Fascicolo Sanitario Elettronico di Regione Lombardia.\n\n"
 		whatsappMessage += "Essendo un documento _RISERVATO E CONFIDENZIALE_ questa e' la chiave con cui puoi aprirlo: *" + self.data.passwordUser + "*\n\n"
@@ -204,7 +213,7 @@ class Referto {
 		whatsappMessage += "Stefano.\nAVIS " + AVIS.data.configurazione['AVIS']
 		if (scelteUtente.notaSanitaria != "") whatsappMessage += "\n\n_PS: Il referto spedito contiene una nota sanitaria che ti invito a verificare._"
 		let html = "<table id='whatsappForm' style='font-family:OpenSans; font-size:12px; width:100%;'>"
-		html += "<tr><td style='width:75px;'>Telefono:</td><td style='width:550px;' name='whatsappRefertoTelefono' contenteditable='true'>" + donatore.recapiti.telefonoCellulare + "</td></tr>";
+		html += "<tr><td style='width:75px;'>Telefono:</td><td style='width:550px;' name='whatsappRefertoTelefono' contenteditable='true'>" + donatore.telefonoCellulare + "</td></tr>";
 		html += "<tr><td style='width:75px;'>Messaggio:</td><td style='width:550px; white-space: pre-line;' name='whatsappRefertoMessaggio' contenteditable='true'>" + whatsappMessage + "</td></tr>";
 		html += "<tr><td colspan='2' style='text-align:center'><button class='refertiInputBox' onclick='spedisciWhatsapp()'>SPEDISCI</button></td></tr>";
 		html += "</table>"
@@ -212,7 +221,7 @@ class Referto {
 
 		/*
 		whatsappPopup = window.open(
-			"https://web.whatsapp.com/send/?phone=39" + donatore.recapiti.telefonoCellulare +
+			"https://web.whatsapp.com/send/?phone=39" + donatore.telefonoCellulare +
 			"&text=" + encodeURIComponent(whatsappMessage) +
 			"&type=phone_number&app_absent=1",
 			"whatsappPopup",
