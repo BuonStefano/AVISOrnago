@@ -111,25 +111,14 @@ $(function() {
 		box: '#gridPrenotazioni',
 		records: []
 	})
-	const gridCombine = new w2grid({
-		name: 'gridCombine',
-		show: {
-			toolbar: true,
-			selectColumn: true
-		},
-		box: '#gridCombine',
-		records: []
-	})
 	const gridsByTab = {
 		tabDonatori: gridDonatori,
 		tabDonazioni: gridDonazioni,
-		tabPrenotazioni: gridPrenotazioni,
-		tabCombine: gridCombine
+		tabPrenotazioni: gridPrenotazioni
 	}
 	gridDonatori.lock('Get remote data...', true)
 	gridDonazioni.lock('Get remote data...', true)
 	gridPrenotazioni.lock('Get remote data...', true)
-	gridCombine.lock('Get remote data...', true)
 	$.ajax({
 		url: 'php/scanXlsFiles.php',
 		dataType: 'json'
@@ -143,7 +132,6 @@ $(function() {
 				gridDonatori.lock("Parse file " + fileName + "...", true)
 				gridDonazioni.lock("Parse file " + fileName + "...", true)
 				gridPrenotazioni.lock("Parse file " + fileName + "...", true)
-				gridCombine.lock("Parse file " + fileName + "...", true)
 			}, 100)
 			try {
 				console.log(`Lettura di ${fileName}...`);
@@ -187,7 +175,6 @@ $(function() {
 			gridDonatori.lock("Fill table donatori", true)
 			gridDonazioni.lock("Fill table donazioni", true)
 			gridPrenotazioni.lock("Fill table prenotazioni", true)
-			gridCombine.lock("Prepare combined data...", true)
 		}, 100)
 		/**
 		 * Prepare table 'donatori' with all the data from 'donatori.anagrafica'
@@ -329,32 +316,22 @@ $(function() {
 				
 			}
 		}
-		const donatori = alasql.query(
-			"SELECT ROW_NUMBER() OVER () AS recid, " +
-			"d.`Cognome`, d.`Nome`, d.`Nome proprio`, d.`Tessera`, d.`Stato associativo`, formatDate(d.`Data nascita`) AS `Data nascita`, " +
-			"d.`Via`, d.`Comune`, d.`Cap`, d.`Provincia`, " +
-			"d.`Telefono portatile`, d.`EMail`, formatDate(d.`Data dimissione`) AS `Data dimissione`, d.`Tipo dimissione`, " +
-			"d.`Donazioni totale`, formatDate(d.`Data ultima donazione`) AS `Data ultima donazione`, d.`Tipo ultima donazione` " +
-			"FROM `donatori` AS d"
-		);
-		const donazioni = alasql.query(
-			"SELECT ROW_NUMBER() OVER () AS recid, * from `donazioni` order by `Orario`,`Struttura`,`Codice fiscale`"
-		);
-		const prenotazioni = alasql.query(
-			"SELECT ROW_NUMBER() OVER () AS recid,* from `prenotazioni` ORDER by `Orario`, `Struttura`, `Slot`"
-		);
-		window.refertiAttivita = { donazioni, prenotazioni };
+		/**
+		 * Query table donatori, donazioni, prenotazioni
+		 */
+		const lastMonth = new Date();
+		//-- lastMonth.setDate(lastMonth.getDate() - 30);
 		const prenotazioneRecente =
 			"SELECT p.* " +
 			"FROM `prenotazioni` AS p " +
-			"WHERE p.`Orario` >= '2026-10-01' " +
+			"WHERE p.`Orario` >= '" + formatDate(lastMonth, "YYYY-MM-DD") + "' " +
 			"AND p.`Codice fiscale` IS NOT NULL " +
 			"AND p.`Codice fiscale` <> '' " +
 			"AND p.`Codice fiscale` <> 'NA' " +
 			"AND NOT EXISTS (" +
 			"	SELECT 1 FROM `prenotazioni` AS p2 " +
 			"	WHERE p2.`Codice fiscale` = p.`Codice fiscale` " +
-			"	AND p2.`Orario` >= '2026-10-01' " +
+			"	AND p2.`Orario` >= '" + formatDate(lastMonth, "YYYY-MM-DD") + "' " +
 			"	AND (p2.`Orario` > p.`Orario` " +
 			"		OR (p2.`Orario` = p.`Orario` AND p2.`Struttura` < p.`Struttura`) " +
 			"		OR (p2.`Orario` = p.`Orario` AND p2.`Struttura` = p.`Struttura` AND p2.`Slot` < p.`Slot`))" +
@@ -385,11 +362,17 @@ $(function() {
 			"LEFT JOIN (" + ultimaDonazione + ") AS l " +
 			"ON d.`Codice fiscale` = l.`Codice fiscale`"
 		);
+		const donazioni = alasql.query(
+			"SELECT ROW_NUMBER() OVER () AS recid, * from `donazioni` order by `Orario`,`Struttura`,`Codice fiscale`"
+		);
+		const prenotazioni = alasql.query(
+			"SELECT ROW_NUMBER() OVER () AS recid,* from `prenotazioni` ORDER by `Orario`, `Struttura`, `Slot`"
+		);
+		window.refertiAttivita = { donazioni, prenotazioni };
 		[
-			[gridDonatori, donatori],
+			[gridDonatori, combinedRecords],
 			[gridDonazioni, donazioni],
 			[gridPrenotazioni, prenotazioni],
-			[gridCombine, combinedRecords]
 		].forEach(function([grid, records]) {
 			console.log(grid, records)
 			grid.records = records;
@@ -403,7 +386,6 @@ $(function() {
 			gridDonatori.unlock();
 			gridDonazioni.unlock();
 			gridPrenotazioni.unlock();
-			gridCombine.unlock();
 		}, 100)
 	}).fail(function(xhr, status, error) {
 		console.error('Impossibile caricare i file Excel:', status, error);
@@ -433,13 +415,11 @@ $(function() {
 		<li><a href='#tabDonatori'>Donatori</a></li>
 		<li><a href='#tabDonazioni'>Donazioni</a></li>
 		<li><a href='#tabPrenotazioni'>Prenotazioni</a></li>
-		<li><a href='#tabCombine'>Donatori + prenotazioni</a></li>
 		<li><a href='#tabReferti'>Referti</a></li>
 	</ul>
 	<div id='tabDonatori'><div id='gridDonatori' class='data-browser-grid'></div></div>
 	<div id='tabDonazioni'><div id='gridDonazioni' class='data-browser-grid'></div></div>
 	<div id='tabPrenotazioni'><div id='gridPrenotazioni' class='data-browser-grid'></div></div>
-	<div id='tabCombine'><div id='gridCombine' class='data-browser-grid'></div></div>
 	<div id='tabReferti'></div>
 </div>
 </body>
