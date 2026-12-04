@@ -1,8 +1,13 @@
 <?php
 $config = array(
-    'DATA_ROOT_XLS' => [
-        "G:/Il mio Drive/www/data/xls/",
-        "C:/Temp/AVIS/data/xls/"
-    ]
+    'COMUNALE' => "Ornago",
+    'ROOT' => "C:/Temp/AVIS/",
+    'DATA_XLS' => "data/xls/",
+    'REFERTI' => [
+        'CRYPT.PATH' => "data/referti/crypt/",
+        'PLAIN.PATH' => "data/referti/plain/"
+    ],
+    'PDF.OWNER.PASSWORD' => 'Comunale123',
+    'QPDF.PATH' => 'bin/qpdf/qpdf.exe',
 );
 ?>

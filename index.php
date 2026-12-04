@@ -1,4 +1,4 @@
-<?php include_once("config.php"); ?>
+<?php include_once($_SERVER['DOCUMENT_ROOT'] . "/config.php"); ?>
 <!DOCTYPE html>
 <html lang="it">
 <head>
@@ -122,7 +122,7 @@ $(function() {
 	gridPrenotazioni.lock('Get remote data...', true)
 	$.ajax({
 		url: 'php/scanXlsFiles.php',
-		dataType: 'json'
+		dataType: 'json',
 	}).done(function(files) {
 		const fileNames = Object.keys(files);
 		let imported = 0;
@@ -401,7 +401,7 @@ $(function() {
 		}
 	})
 	$.ajax({
-		url: 'tabs/referti/index.html',
+		url: 'tabs/referti/',
 		dataType: 'html'
 	}).done(function(html) {
 		$('#tabReferti').html(html);

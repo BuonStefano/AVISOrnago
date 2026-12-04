@@ -1,21 +1,18 @@
 <?php
 require_once __DIR__ . '/../config.php';
 
-$fileList = array();
-foreach($config['DATA_ROOT_XLS'] as $path) {
-    if (!is_dir($path)) continue;
-    $root = realpath($path);
-    $iterator = new RecursiveIteratorIterator(
-        new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS)
-    );
+$path = $config['ROOT'] . $config['DATA_XLS'];
+$root = realpath($path);
+$iterator = new RecursiveIteratorIterator(
+    new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS)
+);
 
-    foreach ($iterator as $file) {
-        if (!$file->isFile()) continue;
-        $extension = strtolower($file->getExtension());
-        if ($extension !== 'xls' && $extension !== 'xlsx') continue;
-        $fileName = str_replace(DIRECTORY_SEPARATOR, '/', $file->getPathname());
-        $fileList[$fileName] = base64_encode(file_get_contents($fileName));
-    }
+foreach ($iterator as $file) {
+    if (!$file->isFile()) continue;
+    $extension = strtolower($file->getExtension());
+    if ($extension !== 'xls' && $extension !== 'xlsx') continue;
+    $fileName = str_replace(DIRECTORY_SEPARATOR, '/', $file->getPathname());
+    $fileList[$fileName] = base64_encode(file_get_contents($fileName));
 }
 
 //header('Content-Type: application/json; charset=utf-8');
