@@ -76,7 +76,6 @@
 const refertiConfig = <?php echo json_encode([
 	'avis' => $config['COMUNALE'],
 	'ownerPassword' => $config['PDF.OWNER.PASSWORD'],
-	'qpdfPath' => $config['QPDF.PATH'],
 	'cryptPath' => $config['REFERTI']['CRYPT.PATH'],
 	'plainPath' => $config['REFERTI']['PLAIN.PATH']
 ], JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP); ?>;
@@ -217,10 +216,7 @@ $(function() {
 		const link = event.target.closest('.refertiOpenReport');
 		event.preventDefault();
 		event.stopPropagation();
-		console.log('link', link )
-		console.log('link', $(link) )
 		const record = w2ui.refertiContainer.get( Number( $(link).data('recid') ) )
-		console.log(record)
 		if (!record || !getRefertiDonor(record.codiceFiscale)) {
 			setRefertiStatus('Impossibile aprire il referto: selezionare un donatore valido.');
 			return;
@@ -235,7 +231,7 @@ $(function() {
 				minLength: 2,
 				source(request, response) {
 					const searchTerms = normalizeMatchText(request.term).split(' ').filter(Boolean);
-					const matches = (window.refertiDonatori || []).filter(donor => {
+					const matches = (window.AVIS.donatori || []).filter(donor => {
 						const searchable = normalizeMatchText(
 							`${donor.cognome} ${donor.nome} ${donor.codiceFiscale}`
 						);
@@ -270,7 +266,7 @@ $(function() {
 			event.target.value = '';
 			return;
 		}
-		const donors = window.refertiDonatori || [];
+		const donors = window.AVIS.donatori || [];
 		if (donors.length === 0) {
 			setRefertiStatus('Elenco donatori non disponibile. Attendere il caricamento dei dati e riprovare.');
 			event.target.value = '';
@@ -290,7 +286,7 @@ $(function() {
 				pdfDocJs = null;
 			}
 			pdflibArrayBuffer = await file.arrayBuffer();
-			pdfArrayBuffer = new Uint8Array(pdflibArrayBuffer);
+			pdfArrayBuffer = new Uint8Array(pdflibArrayBuffer.slice(0));
 			pdfDocJs = await pdfjsLib.getDocument({ data: pdfArrayBuffer }).promise;
 			totalPages = pdfDocJs.numPages;
 			if (totalPages === 0) throw new Error('Il PDF non contiene pagine.');
@@ -338,19 +334,6 @@ $(function() {
 		}
 	});
 })
-/*
- * Data una stringa, genera una password numerica della lunghezza richiesta
- */
-function generateNumericPassword(input, length = 6) {
-	let hash = 0;
-	for (let i = 0; i < input.length; i++) {
-		hash = ((hash << 5) - hash) + input.charCodeAt(i);
-		hash |= 0; // Converte in 32 bit
-	}
-	let digits = Math.abs(hash).toString();
-	return digits.padStart(length, '0').substring(0, length);
-}
-
 function setRefertiStatus(message) {
 	const status = document.getElementById('refertiStatus');
 	if (status) status.textContent = message;
@@ -442,6 +425,14 @@ function normalizeMatchText(value) {
 		.replace(/\s+/g, ' ');
 }
 
+function capitalizeWords(value) {
+	return String(value || '')
+		.toLocaleLowerCase('it-IT')
+		.replace(/(^|[^\p{L}\p{N}])(\p{L})/gu, (match, separator, letter) =>
+			separator + letter.toLocaleUpperCase('it-IT')
+		);
+}
+
 function formatDateKey(value) {
 	if (!value) return '';
 	const date = value instanceof Date ? value : new Date(value);
@@ -516,23 +507,34 @@ function populateDonorRecord(record, donor) {
 	record.codiceFiscale = donor.codiceFiscale || '';
 	record.dataNascita = formatDateKey(donor.dataNascita).replace(/-/g, '/');
 	const activity = findDonorActivity(record.codiceFiscale, record.dataReferto);
-	const activityType = normalizeMatchText(activity?.Tipo || activity?.['Tipo donazione']).replace(/^DONAZIONE DI\s+/, '');
+	console.log('activity', record.codiceFiscale, activity);
+	const activityType = normalizeMatchText(activity?.Tipo || activity?.['Tipo donazione'])
+		.replace(/^DONAZIONE DI\s+/, '');
 	record.tipoReferto = ['SANGUE', 'PLASMA'].includes(activityType)
 		? `Donazione di ${activityType}`
 		: '';
 	record.strutturaReferto = normalizeActivityStructure(activity?.Struttura || activity?.['Punto prelievo']);
+	record.fileNamePlain = fileNamePlain;
 	record.fileNameCrypt = fileNameCrypt;
-	record.c = fileNamePlain;
-	record.passwordUser = generateNumericPassword(fileNameCrypt || fileName);
+	record.passwordUser = '';
 	record.passwordOwner = refertiConfig.ownerPassword;
 	record.richiediDonatore = false;
 }
 
-function selectDonorForPage(recid, donor) {
+async function selectDonorForPage(recid, donor) {
 	const record = dataOut[recid];
 	if (!record || !donor) return;
 	populateDonorRecord(record, donor);
-	record.log = 'Donatore selezionato manualmente';
+	record.log = 'Donatore selezionato manualmente; salvataggio PDF...';
+	RenderPageList();
+	try {
+		await salvaPagina(recid, donor, record);
+		record.log = 'Donatore selezionato manualmente; PDF salvato';
+	} catch (error) {
+		console.error(`Errore nel salvataggio del referto della pagina ${recid}:`, error);
+		record.passwordUser = '';
+		record.log = `Donatore selezionato manualmente; errore salvataggio PDF: ${error.message}`;
+	}
 	RenderPageList();
 }
 
@@ -544,6 +546,14 @@ function activityDateKey(value) {
 		}
 	}
 	return formatDateKey(value);
+}
+
+function normalizeActivityStructure(value) {
+	const structure = normalizeMatchText(value);
+	if (structure.includes('BUSNAGO')) return 'UDR di BUSNAGO';
+	if (structure.includes('VIMERCATE')) return 'OSPEDALE di VIMERCATE';
+	if (structure.includes('LIMBIATE')) return 'CVF di LIMBIATE';
+	return '';
 }
 
 function findUniqueActivity(records, codiceFiscale, reportDate) {
@@ -569,8 +579,8 @@ function findDonorActivity(codiceFiscale, reportDate) {
 		const records = window.w2ui?.[name]?.records || [];
 		return Array.isArray(records) ? records : Object.values(records);
 	};
-	const donations = window.refertiAttivita?.donazioni || getRecords('gridDonazioni');
-	const bookings = window.refertiAttivita?.prenotazioni || getRecords('gridPrenotazioni');
+	const donations = window.AVIS?.donazioni || getRecords('gridDonazioni');
+	const bookings = window.AVIS?.prenotazioni || getRecords('gridPrenotazioni');
 	const donation = findUniqueActivity(donations, codiceFiscale, reportDate);
 	if (donation.found) return donation.activity;
 	const booking = findUniqueActivity(bookings, codiceFiscale, reportDate);
@@ -579,13 +589,6 @@ function findDonorActivity(codiceFiscale, reportDate) {
 	const uniqueDonation = findUniqueActivity(donations, codiceFiscale, '');
 	if (uniqueDonation.found) return uniqueDonation.activity;
 	return findUniqueActivity(bookings, codiceFiscale, '').activity;
-}
-
-function normalizeActivityStructure(value) {
-	const structure = String(value || '').trim();
-	return normalizeMatchText(structure).includes('BUSNAGO')
-		? 'UDR BUSNAGO'
-		: structure;
 }
 
 /*
@@ -690,39 +693,60 @@ async function renderPage(num, worker, donors) {
 		passwordOwner: '',
 		richiediDonatore: !match
 	};
-	if (match) populateDonorRecord(dataOut[num], match);
+	if (match) {
+		populateDonorRecord(dataOut[num], match);
+		try {
+			await salvaPagina(num, match, dataOut[num]);
+			dataOut[num].log += '; PDF salvato';
+		} catch (error) {
+			console.error(`Errore nel salvataggio del referto della pagina ${num}:`, error);
+			dataOut[num].passwordUser = '';
+			dataOut[num].log += `; errore salvataggio PDF: ${error.message}`;
+		}
+	}
 	RenderPageList();
 }
 /*
  * Salva la pagina su file
  */
-async function salvaPagina(num) {
-	detail = w2ui['refertiContainer'].get(num)
-	// (opzionale) Scroll animato
-	let pdfDoc = await PDFLib.PDFDocument.load(pdflibArrayBuffer);
-	let nuovoPdf = await PDFLib.PDFDocument.create();
-
-	// Copio la pagina 2 (indice 1)
-	const [pagina] = await nuovoPdf.copyPages(pdfDoc, [ (num - 1) ]);
+async function salvaPagina(num, donor, detail) {
+	if (!donor || !detail || !detail.codiceFiscale) {
+		throw new Error('Dati del donatore non disponibili per il salvataggio.');
+	}
+	if (!pdflibArrayBuffer) {
+		throw new Error('PDF originale non disponibile.');
+	}
+	const pdfDoc = await PDFLib.PDFDocument.load(pdflibArrayBuffer);
+	if (num < 1 || num > pdfDoc.getPageCount()) {
+		throw new Error(`Pagina PDF non valida: ${num}.`);
+	}
+	const nuovoPdf = await PDFLib.PDFDocument.create();
+	const [pagina] = await nuovoPdf.copyPages(pdfDoc, [num - 1]);
 	nuovoPdf.addPage(pagina);
-
-	// Salvo il nuovo PDF
-	let pdfBytes = await nuovoPdf.save();
-	
+	const pdfBytes = await nuovoPdf.save();
 	const formData = new FormData();
 	formData.append('file', new Blob([pdfBytes], { type: 'application/pdf' }), 'pagina.pdf');
-	Object.keys(detail).forEach(function(k) {
-		formData.append(k, detail[k]);
-	})
-	fetch('./php/salva.pdf.php', {
+	formData.append('cognome', donor.cognome || '');
+	formData.append('nome', donor.nome || '');
+	formData.append('codiceFiscale', detail.codiceFiscale);
+	formData.append('dataReferto', detail.dataReferto || '');
+	const qpdfPath = window.AVIS?.config?.['QPDF.PATH'];
+	if (!qpdfPath) {
+		throw new Error('Percorso qpdf non configurato.');
+	}
+	formData.append('qpdf', qpdfPath);
+	const response = await fetch('tabs/referti/savePdf.php', {
 		method: 'POST',
 		body: formData
 	})
-	.then(response => response.text())
-	.then(data => {
-		console.log(data)
-		console.log(JSON.parse(data));
-	})
+	const result = await response.json();
+	if (!response.ok || !result.success) {
+		throw new Error(result.error || `Risposta server non valida (${response.status}).`);
+	}
+	detail.fileNamePlain = result.fileNamePlain;
+	detail.fileNameCrypt = result.fileNameCrypt;
+	detail.passwordUser = result.passwordUser;
+	return result;
 }
 /*
  * Popola la tabella con le pagine scansionate ed il riconoscimento del testo contenuto
@@ -735,7 +759,7 @@ function RenderPageList() {
 /* Referti popup, messaging, and report actions */
 function getRefertiDonor(codiceFiscale) {
 	const target = String(codiceFiscale || '').trim().toUpperCase();
-	return (window.refertiDonatori || []).find(donor =>
+	return (window.AVIS.donatori || []).find(donor =>
 		String(donor.codiceFiscale || '').trim().toUpperCase() === target
 	) || null;
 }
@@ -749,7 +773,6 @@ class Referto {
 		$('#refertiPopup').dialog('open').parent().css("z-index", 9999)
 		this.data = data
 		this.data.passwordOwner = refertiConfig.ownerPassword
-		this.data.qpdfBin = refertiConfig.qpdfPath
 		this.htmlDettaglioReferto()
 		this.htmlMailReferto()
 		this.htmlWhatsappReferto()
@@ -765,51 +788,51 @@ class Referto {
 			"<input type='button' name='action' style='border:1px solid black; margin:0.5em;' value='Successiva -&gt;' onclick='w2ui[\"refertiContainer\"].showDetail(" + (self.data.recid + 1) + ")' />" +
 		"</td></tr>"
 		Object.keys(self.data).forEach(function(k) {
-			if (k == "recid" || k == "log" || k == "donazioniSangue" || k == "donazioniPlasma" || k == "statoAssociativo") {
+			if (k == "recid" || k == "log" || k == "donazioniSangue" || k == "donazioniPlasma" || k == "prenotazione" || k == "richiediDonatore") {
 				return(false);
 			} else if (k == "tipoReferto") {
-				html += "<tr><td style='width:100px; font-weight:bold; text-transform:uppercase;'>referto</td><td>" +
-					"<input type='radio' name='tipoReferto' value='Donazione di SANGUE' />Donazione di Sangue&nbsp;&nbsp;&nbsp;" +
-					"<input type='radio' name='tipoReferto' value='Donazione di PLASMA' />Donazione di Plasma&nbsp;&nbsp;&nbsp;<br />" +
+				html += "<tr><td style='width:200px; font-weight:bold; text-transform:uppercase;'>referto</td><td>" +
+					"<input type='radio' name='tipoReferto' value='Donazione di SANGUE' />Donazione di SANGUE&nbsp;&nbsp;&nbsp;" +
+					"<input type='radio' name='tipoReferto' value='Donazione di PLASMA' />Donazione di PLASMA&nbsp;&nbsp;&nbsp;<br />" +
 					"<input type='radio' name='tipoReferto' value='Visita di Idoneita' />Visita di idoneit&agrave;&nbsp;&nbsp;&nbsp;" +
 					"<input type='radio' name='tipoReferto' value='Visita di Controllo' />Visita di controllo&nbsp;&nbsp;&nbsp;" +
 					"<input type='radio' name='tipoReferto' value='Accertamenti' />Accertamenti&nbsp;&nbsp;&nbsp;" +
 				"</td></tr>"
 			} else if (k == "strutturaReferto") {
-				html += "<tr><td style='width:100px; font-weight:bold; text-transform:uppercase;'>struttura</td><td>" +
-						"<input type='radio' name='strutturaReferto' value='Ospedale di Vimercate' />Ospedale di Vimercate&nbsp;&nbsp;&nbsp;" +
-						"<input type='radio' name='strutturaReferto' value='UdR di Busnago' />UdR di Busnago&nbsp;&nbsp;&nbsp;" +
-						"<input type='radio' name='strutturaReferto' value='CVF di Limbiate' />CVF di Limbiate&nbsp;&nbsp;&nbsp;" +
+				html += "<tr><td style='width:200px; font-weight:bold; text-transform:uppercase;'>struttura</td><td>" +
+						"<input type='radio' name='strutturaReferto' value='OSPEDALE di VIMERCATE' />OSPEDALE di VIMERCATE&nbsp;&nbsp;&nbsp;" +
+						"<input type='radio' name='strutturaReferto' value='UDR di BUSNAGO' />UDR di BUSNAGO&nbsp;&nbsp;&nbsp;" +
+						"<input type='radio' name='strutturaReferto' value='CVF di LIMBIATE' />CVF di LIMBIATE&nbsp;&nbsp;&nbsp;" +
 					"</td></tr>"
 			} else if (k == "dataReferto") {
-				html += "<tr><td style='width:100px; font-weight:bold; text-transform:uppercase;'>data</td><td>" +
+				html += "<tr><td style='width:200px; font-weight:bold; text-transform:uppercase;'>data</td><td>" +
 					"<input type='date' name='" + k + "' name='dataReferto' value='" + self.data[k] + "' />" +
 				"</td></tr>"
 			} else {
-				html += "<tr><td style='width:100px; font-weight:bold; text-transform:uppercase;'>" + k + "</td><td>" + self.data[k] + "</td></tr>"
+				html += "<tr><td style='width:200px; font-weight:bold; text-transform:uppercase;'>" + k + "</td><td>" + self.data[k] + "</td></tr>"
 			}
 		})
 		html += "<tr><td colspan='2'><hr/></td><td>"
-		html += "<tr><td style='width:100px; font-weight:bold; text-transform:uppercase; color:red;'>Stato Associativo</td><td style='color:red;'>" + self.data.statoAssociativo + "</td></tr>"
-		html += "<tr><td style='width:100px; font-weight:bold; text-transform:uppercase; color:red;'>Donazioni di SANGUE</td><td style='color:red;'>" + (self.data.donazioniSangue ? self.data.donazioniSangue : 0) + "</td></tr>"
-		html += "<tr><td style='width:100px; font-weight:bold; text-transform:uppercase; color:red;'>Donazioni di PLASMA</td><td style='color:red;'>" + (self.data.donazioniPlasma ? self.data.donazioniPlasma : 0) + "</td></tr>"
+		html += "<tr><td style='width:200px; font-weight:bold; text-transform:uppercase; color:red;'>Stato Associativo</td><td style='color:red;'>" + self.data.statoAssociativo + "</td></tr>"
+		html += "<tr><td style='width:200px; font-weight:bold; text-transform:uppercase; color:red;'>Donazioni di SANGUE</td><td style='color:red;'>" + (self.data.donazioniSangue ? self.data.donazioniSangue : 0) + "</td></tr>"
+		html += "<tr><td style='width:200px; font-weight:bold; text-transform:uppercase; color:red;'>Donazioni di PLASMA</td><td style='color:red;'>" + (self.data.donazioniPlasma ? self.data.donazioniPlasma : 0) + "</td></tr>"
 		html += "<tr><td colspan='2'><hr/></td><td>"
-		html += "<tr><td style='width:100px; font-weight:bold; text-transform:uppercase;'>Idoneit&agrave;</td><td>" +
+		html += "<tr><td style='width:200px; font-weight:bold; text-transform:uppercase;'>Idoneit&agrave;</td><td>" +
 				"<input type='radio' name='idoneitaReferto' value='Donazioni di SANGUE' />Sangue&nbsp;&nbsp;&nbsp;" +
 				"<input type='radio' name='idoneitaReferto' value='Donazioni di PLASMA' />Plasma&nbsp;&nbsp;&nbsp;" +
 				"<input type='radio' name='idoneitaReferto' value='Donazioni di SANGUE e PLASMA' />Sangue & Plasma&nbsp;&nbsp;&nbsp;" +
 			"</td></tr>"
-		html += "<tr><td style='width:100px; font-weight:bold; text-transform:uppercase;'>Sospensione</td><td>" +
+		html += "<tr><td style='width:200px; font-weight:bold; text-transform:uppercase;'>Sospensione</td><td>" +
 				"<input type='radio' name='idoneitaReferto' value='Sospensione TEMPORANEA' />Temporanea&nbsp;&nbsp;&nbsp;" +
 				"<input type='radio' name='idoneitaReferto' value='Sospensione DEFINITIVA' />Definitiva&nbsp;&nbsp;&nbsp;" +
 			"</td></tr>";
-		html += "<tr><td style='width:100px; font-weight:bold; text-transform:uppercase;'>" + 
+		html += "<tr><td style='width:200px; font-weight:bold; text-transform:uppercase;'>" + 
 			"Nota sanitaria</td><td><input type='text' name='notaSanitariaReferto' /></td>" +
 		"</tr>"
-		html += "<tr><td style='width:100px; font-weight:bold; text-transform:uppercase;'></td>" + 
+		html += "<tr><td style='width:200px; font-weight:bold; text-transform:uppercase;'></td>" + 
 			"<td name='validazione' style='color:red'></td>" +
 		"</tr>"
-		html += "<tr><td style='width:100px; font-weight:bold; text-transform:uppercase;'>" + 
+		html += "<tr><td style='width:200px; font-weight:bold; text-transform:uppercase;'>" + 
 			"Note AVISNET</td><td><div name='notaGeneraleAVISNET'></div><div name='notaSanitariaAVISNET'></div></td>" +
 		"</tr>"
 		html += "</table>"
@@ -884,7 +907,6 @@ class Referto {
 	 */
 	htmlMailReferto() {
 		let self = this
-		salvaPagina(self.data.pagina)
 		let scelteUtente = self.data.scelteUtente
 		let donatore = getRefertiDonor(self.data.codiceFiscale)
 		if (!donatore) throw new Error(`Donatore ${self.data.codiceFiscale} non trovato.`);
@@ -892,7 +914,7 @@ class Referto {
 			"della " + scelteUtente.tipoReferto + " " +
 			"del " + moment(scelteUtente.dataReferto, "YYYY-MM-DD").format("DD/MM/YYYY")
 			
-		let messaggio = "Gentile " + ucfirst(donatore.nome) + ",\n"
+		let messaggio = "Gentile " + capitalizeWords(donatore.nome) + ",\n"
 		messaggio += "ti mandiamo in allegato il referto della " + scelteUtente.tipoReferto + " di " + moment(scelteUtente.dataReferto, "YYYY-MM-DD").format("dddd LL") + " presso l'" + scelteUtente.strutturaReferto + ".\n\n"
 		messaggio += "Trattandosi di un documento RISERVATO e CONFIDENZIALE l'allegato e' protetto da password che ti invieremo via whatsapp (o SMS, se indisponibile).\n"
 		messaggio += "Il documento accompagna l'esito del prelievo che ti e' stato caricato sul Fascicolo Sanitario Elettronico di Regione Lombardia.\n\n"
@@ -923,7 +945,7 @@ class Referto {
 		let donatore = getRefertiDonor(self.data.codiceFiscale)
 		if (!donatore) throw new Error(`Donatore ${self.data.codiceFiscale} non trovato.`);
 		let now = moment();
-		let whatsappMessage = "Ciao " + ucfirst(donatore.nome) + ".\n"
+		let whatsappMessage = "Ciao " + capitalizeWords(donatore.nome) + ".\n"
 		if (now.hours() >= 22 || now.hours() < 6) whatsappMessage += "Perdona l'orario in cui ti scrivo.\n\n"
 		if (moment(scelteUtente.dataReferto).isBefore( moment().subtract(45, 'days') )) {
 			whatsappMessage += "Ti scrivo perché abbiamo ricevuto (con un ritardo imperdonabile ma dipendente dai tempi dell'Ospedale di Vimercate) il referto di idoneità "

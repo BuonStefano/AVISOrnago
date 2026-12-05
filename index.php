@@ -33,10 +33,10 @@
 	<script src="./lib/matchDonatore.js"></script>
 	<script src="./lib/escape.js"></script>
 	<style>
-		body { font-family: system-ui, sans-serif; margin: 2rem auto; padding: 0 1rem; background: #f4f7fb; color: #1e293b; }
+		body { font-family: system-ui, sans-serif; margin: 0; padding: 0 1rem; background: #f4f7fb; color: #1e293b; }
 		#stato { margin-top: 1rem; color: #555; }
 		.data-browser {
-			margin-top: 1.5rem;
+			margin-top: 0;
 			overflow: hidden;
 			background: #fff;
 			border: 1px solid #dbe3ec;
@@ -44,6 +44,10 @@
 			box-shadow: 0 6px 24px rgba(15, 23, 42, .08);
 		}
 		#dataTabs {
+			display: flex;
+			flex-direction: column;
+			height: 100vh;
+			box-sizing: border-box;
 			padding: 8px 12px 0;
 			background: #f8fafc;
 			border: 1px solid #dbe3ec;
@@ -73,8 +77,8 @@
 			box-shadow: inset 0 -3px 0 #0f766e;
 		}
 		#dataTabs .ui-tabs-active .ui-tabs-anchor { color: #0f766e; }
-		#dataTabs .ui-tabs-panel { padding: 0; }
-		.data-browser-grid { height: 500px; background: #fff; }
+		#dataTabs .ui-tabs-panel { flex: 1 1 0; min-height: 0; padding: 0; overflow: auto; }
+		.data-browser-grid { height: 100%; background: #fff; }
 	</style>
 </head>
 <body>
@@ -159,19 +163,8 @@ $(function() {
 				failed++;
 			}
 		});
-		window.refertiDonatori = Object.entries(dataSet['donatori.anagrafica'] || {}).map(function([key, rec]) {
-			return {
-				codiceFiscale: rec['Codice fiscale'] || key,
-				cognome: rec['Cognome'] || '',
-				nome: rec['Nome'] || '',
-				dataNascita: rec['Data nascita'] || '',
-				statoAssociativo: rec['Stato associativo'] || '',
-				sesso: rec['Sesso'] || '',
-				eMail: rec['EMail'] || '',
-				telefonoCellulare: rec['Telefono portatile'] || '',
-				nomeProprio: rec['Nome proprio'] || rec['Nome'] || ''
-			};
-		});
+		window.AVIS = {}
+		window.AVIS.config = <?php echo json_encode($config); ?>;
 		setTimeout(function() {
 			gridDonatori.lock("Fill table donatori", true)
 			gridDonazioni.lock("Fill table donazioni", true)
@@ -273,7 +266,7 @@ $(function() {
 						"'" + escape(rec['Codice fiscale']) + "', " +
 						"'" + alasql.formatDate(rec['Data'], 'YYYY-MM-DD hh:mm:ss') + "', " +
 						"'" + escape(rec['Punto prelievo']) + "', " +
-						"'" + escape(rec['Tipo donazione']) + "', " +
+						"'Donazione di " + escape(rec['Tipo donazione']) + "', " +
 						"'" + escape(rec['Note']) + "'" +
 					")")
 				})
@@ -310,7 +303,7 @@ $(function() {
 						"'" + alasql.formatDate(rec['Orario'], 'YYYY-MM-DD hh:mm:ss') + "', " +
 						"'" + escape(rec['Struttura']) + "', " +
 						"'" + escape(rec['Slot']) + "', " +
-						"'" + escape(rec['Tipo']) + "', " +
+						"'Donazione di " + escape(rec['Tipo']) + "', " +
 						"'" + escape(rec['Note']) + "'" +
 					")")
 				})
@@ -369,7 +362,20 @@ $(function() {
 		const prenotazioni = alasql.query(
 			"SELECT ROW_NUMBER() OVER () AS recid,* from `prenotazioni` ORDER by `Orario`, `Struttura`, `Slot`"
 		);
-		window.refertiAttivita = { donazioni, prenotazioni };
+		window.AVIS.donatori = Object.entries(dataSet['donatori.anagrafica'] || {}).map(function([key, rec]) {
+			return {
+				codiceFiscale: rec['Codice fiscale'] || key,
+				cognome: rec['Cognome'] || '',
+				nome: rec['Nome'] || '',
+				dataNascita: rec['Data nascita'] || '',
+				statoAssociativo: rec['Stato associativo'] || ''
+			};
+		});
+		window.AVIS.sospensioni = dataSet['donatori.sospensioni'];
+		window.AVIS.annotazioni = dataSet['donatori.annotazioni'];
+		window.AVIS.donazioni = donazioni;
+		window.AVIS.prenotazioni = prenotazioni;
+		console.log('window', window);
 		[
 			[gridDonatori, combinedRecords],
 			[gridDonazioni, donazioni],
