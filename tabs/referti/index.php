@@ -75,9 +75,11 @@
 <script>
 const refertiConfig = <?php echo json_encode([
 	'avis' => $config['COMUNALE'],
+	'root' => $config['ROOT'],
+	'qpdfPath' => $config['QPDF.PATH'],
 	'ownerPassword' => $config['PDF.OWNER.PASSWORD'],
-	'cryptPath' => $config['REFERTI']['CRYPT.PATH'],
-	'plainPath' => $config['REFERTI']['PLAIN.PATH']
+	'cryptPath' => realpath($config['ROOT'] . DIRECTORY_SEPARATOR . $config['REFERTI']['CRYPT.PATH']),
+	'plainPath' => realpath($config['ROOT'] . DIRECTORY_SEPARATOR . $config['REFERTI']['PLAIN.PATH'])
 ], JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP); ?>;
 /*
  * Variable declaration
@@ -231,7 +233,9 @@ $(function() {
 				minLength: 2,
 				source(request, response) {
 					const searchTerms = normalizeMatchText(request.term).split(' ').filter(Boolean);
-					const matches = (window.AVIS.donatori || []).filter(donor => {
+					const donors = Object.entries(window.AVIS.donatori || {})
+						.map(([codiceFiscale, donor]) => normalizeRefertiDonor(donor, codiceFiscale));
+					const matches = donors.filter(donor => {
 						const searchable = normalizeMatchText(
 							`${donor.cognome} ${donor.nome} ${donor.codiceFiscale}`
 						);
@@ -266,8 +270,8 @@ $(function() {
 			event.target.value = '';
 			return;
 		}
-		const donors = window.AVIS.donatori || [];
-		if (donors.length === 0) {
+		const donors = window.AVIS.donatori || {};
+		if (Object.keys(donors).length === 0) {
 			setRefertiStatus('Elenco donatori non disponibile. Attendere il caricamento dei dati e riprovare.');
 			event.target.value = '';
 			return;
@@ -486,7 +490,9 @@ function extractHeaderReportDate(lines, viewport) {
 
 function findDonorCandidates(text, birthDate, donors) {
 	const normalizedText = normalizeMatchText(text);
-	const nameMatches = donors.filter(function(donor) {
+	const normalizedDonors = Object.entries(donors)
+		.map(([codiceFiscale, donor]) => normalizeRefertiDonor(donor, codiceFiscale));
+	const nameMatches = normalizedDonors.filter(function(donor) {
 		const surname = normalizeMatchText(donor.cognome);
 		const firstNames = normalizeMatchText(donor.nome).split(' ').filter(name => name.length >= 3);
 		const hasPhrase = phrase => (` ${normalizedText} `).includes(` ${phrase} `);
@@ -500,14 +506,13 @@ function findDonorCandidates(text, birthDate, donors) {
 
 function populateDonorRecord(record, donor) {
 	const fileName = `${donor.cognome}-${donor.nome}.${donor.codiceFiscale}.${record.dataReferto || 'ND'}.pdf`;
-	const fileNameCrypt = refertiConfig.cryptPath + fileName;
-	const fileNamePlain = refertiConfig.plainPath + fileName;
+	const fileNameCrypt = refertiConfig.cryptPath + "\\" + fileName;
+	const fileNamePlain = refertiConfig.plainPath + "\\" + fileName;
 	record.donatore = `${donor.cognome} ${donor.nome}`;
 	record.statoAssociativo = donor.statoAssociativo || '';
 	record.codiceFiscale = donor.codiceFiscale || '';
 	record.dataNascita = formatDateKey(donor.dataNascita).replace(/-/g, '/');
 	const activity = findDonorActivity(record.codiceFiscale, record.dataReferto);
-	console.log('activity', record.codiceFiscale, activity);
 	const activityType = normalizeMatchText(activity?.Tipo || activity?.['Tipo donazione'])
 		.replace(/^DONAZIONE DI\s+/, '');
 	record.tipoReferto = ['SANGUE', 'PLASMA'].includes(activityType)
@@ -730,11 +735,15 @@ async function salvaPagina(num, donor, detail) {
 	formData.append('nome', donor.nome || '');
 	formData.append('codiceFiscale', detail.codiceFiscale);
 	formData.append('dataReferto', detail.dataReferto || '');
-	const qpdfPath = window.AVIS?.config?.['QPDF.PATH'];
-	if (!qpdfPath) {
-		throw new Error('Percorso qpdf non configurato.');
+	if (!refertiConfig.qpdfPath || !refertiConfig.root || !refertiConfig.ownerPassword
+		|| !refertiConfig.plainPath || !refertiConfig.cryptPath) {
+		throw new Error('Configurazione del salvataggio PDF incompleta.');
 	}
-	formData.append('qpdf', qpdfPath);
+	formData.append('qpdf', refertiConfig.qpdfPath);
+	formData.append('ROOT', refertiConfig.root);
+	formData.append('REFERTI[PLAIN.PATH]', refertiConfig.plainPath);
+	formData.append('REFERTI[CRYPT.PATH]', refertiConfig.cryptPath);
+	formData.append('ownerPassword', refertiConfig.ownerPassword);
 	const response = await fetch('tabs/referti/savePdf.php', {
 		method: 'POST',
 		body: formData
@@ -759,9 +768,29 @@ function RenderPageList() {
 /* Referti popup, messaging, and report actions */
 function getRefertiDonor(codiceFiscale) {
 	const target = String(codiceFiscale || '').trim().toUpperCase();
-	return (window.AVIS.donatori || []).find(donor =>
-		String(donor.codiceFiscale || '').trim().toUpperCase() === target
-	) || null;
+	const donors = window.AVIS.donatori || {};
+	const match = donors[target]
+		? [target, donors[target]]
+		: Object.entries(donors).find(([key, info]) =>
+			String(info['Codice fiscale'] || key).trim().toUpperCase() === target
+		);
+	return match ? normalizeRefertiDonor(match[1], match[0]) : null;
+}
+
+function normalizeRefertiDonor(donor, codiceFiscale) {
+	if (!donor) return null;
+	return {
+		...donor,
+		codiceFiscale: donor['Codice fiscale'] || donor.codiceFiscale || codiceFiscale || '',
+		cognome: donor['Cognome'] || donor.cognome || '',
+		nome: donor['Nome'] || donor.nome || '',
+		nomeProprio: donor['Nome proprio'] || donor.nomeProprio || donor['Nome'] || donor.nome || '',
+		eMail: donor['EMail'] || donor['Email'] || donor.eMail || '',
+		dataNascita: donor['Data nascita'] || donor.dataNascita || '',
+		statoAssociativo: donor['Stato associativo'] || donor.statoAssociativo || '',
+		sesso: donor['Sesso'] || donor.sesso || '',
+		telefonoCellulare: donor['Telefono portatile'] || donor.telefonoCellulare || ''
+	};
 }
 
 class Referto {
@@ -914,7 +943,7 @@ class Referto {
 			"della " + scelteUtente.tipoReferto + " " +
 			"del " + moment(scelteUtente.dataReferto, "YYYY-MM-DD").format("DD/MM/YYYY")
 			
-		let messaggio = "Gentile " + capitalizeWords(donatore.nome) + ",\n"
+		let messaggio = "Gentile " + capitalizeWords(donatore.nomeProprio || donatore.nome) + ",\n"
 		messaggio += "ti mandiamo in allegato il referto della " + scelteUtente.tipoReferto + " di " + moment(scelteUtente.dataReferto, "YYYY-MM-DD").format("dddd LL") + " presso l'" + scelteUtente.strutturaReferto + ".\n\n"
 		messaggio += "Trattandosi di un documento RISERVATO e CONFIDENZIALE l'allegato e' protetto da password che ti invieremo via whatsapp (o SMS, se indisponibile).\n"
 		messaggio += "Il documento accompagna l'esito del prelievo che ti e' stato caricato sul Fascicolo Sanitario Elettronico di Regione Lombardia.\n\n"
@@ -926,7 +955,7 @@ class Referto {
 		}
 		messaggio += "Cordiali saluti,\n"
 		messaggio += "AVIS " + refertiConfig.avis + "\n\n"
-		messaggio += "Allegato: " + self.data.fileNameCrypt.split("\\").pop() + "\n"
+		messaggio += "Allegato: " + self.data.fileNameCrypt.split("/").pop() + "\n"
 		let html = "<table id='mailForm' style='font-family:OpenSans; font-size:12px; width:100%;'>"
 		html += "<tr><td style='width:75px;'>To:</td><td style='width:550px;' name='mailRefertoTo' contenteditable='true'>" + donatore.eMail + "</td></tr>";
 		html += "<tr><td style='width:75px;'>Soggetto:</td><td style='width:550px;' name='mailRefertoSoggetto' contenteditable='true'>" + soggetto + "</td></tr>";
@@ -943,16 +972,26 @@ class Referto {
 		let self = this
 		let scelteUtente = self.data.scelteUtente
 		let donatore = getRefertiDonor(self.data.codiceFiscale)
+		console.log('wp donatore', window.AVIS.donatori[ self.data.codiceFiscale])
 		if (!donatore) throw new Error(`Donatore ${self.data.codiceFiscale} non trovato.`);
 		let now = moment();
-		let whatsappMessage = "Ciao " + capitalizeWords(donatore.nome) + ".\n"
+		let whatsappMessage = "Ciao " + capitalizeWords(donatore.nomeProprio || donatore.nome) + ".\n"
+		const reportDate = new Date(scelteUtente.dataReferto + 'T12:00:00Z')
+		let italianReportDate = new Intl.DateTimeFormat('it-IT', {
+			weekday: 'long',
+			day: 'numeric',
+			month: 'long',
+			year: 'numeric',
+			timeZone: 'UTC'
+		}).format(reportDate)
+		italianReportDate = italianReportDate.charAt(0).toLocaleUpperCase('it-IT') + italianReportDate.slice(1)
 		if (now.hours() >= 22 || now.hours() < 6) whatsappMessage += "Perdona l'orario in cui ti scrivo.\n\n"
 		if (moment(scelteUtente.dataReferto).isBefore( moment().subtract(45, 'days') )) {
 			whatsappMessage += "Ti scrivo perché abbiamo ricevuto (con un ritardo imperdonabile ma dipendente dai tempi dell'Ospedale di Vimercate) il referto di idoneità "
 		} else {
 			whatsappMessage += "Ti scrivo perché abbiamo ricevuto il referto di idoneità "
 		}
-		whatsappMessage += "*" + scelteUtente.tipoReferto + "* di _" + moment(scelteUtente.dataReferto).format("dddd LL") + "_ presso l'_" + scelteUtente.strutturaReferto + "_ e che ti ho spedito via mail all'indirizzo " + donatore.eMail + ".\n\n"
+		whatsappMessage += "*" + scelteUtente.tipoReferto + "* di _" + italianReportDate + "_ presso l'_" + scelteUtente.strutturaReferto + "_ e che ti ho spedito via mail all'indirizzo " + donatore.eMail + ".\n\n"
 		
 		whatsappMessage += "Questo referto accompagna l'esito dello stesso prelievo che hai invece trovato sul tuo Fascicolo Sanitario Elettronico di Regione Lombardia.\n\n"
 		whatsappMessage += "Essendo un documento _RISERVATO E CONFIDENZIALE_ questa e' la chiave con cui puoi aprirlo: *" + self.data.passwordUser + "*\n\n"
@@ -975,22 +1014,20 @@ class Referto {
 		html += "<tr><td colspan='2' style='text-align:center'><button class='refertiInputBox' onclick='spedisciWhatsapp()'>SPEDISCI</button></td></tr>";
 		html += "</table>"
 		$('#whatsappReferto').html(html)
-
-		/*
-		whatsappPopup = window.open(
-			"https://web.whatsapp.com/send/?phone=39" + donatore.telefonoCellulare +
-			"&text=" + encodeURIComponent(whatsappMessage) +
-			"&type=phone_number&app_absent=1",
-			"whatsappPopup",
-			"width=" + ($(window).width() - 50) + ", height=" + ($(window).height() - 50)
-		)
-		*/
 	}
 }
 function spedisciMail() {
-	navigator.clipboard.writeText($('#mailForm').find('td[name=mailRefertoAllegato]').text())
+	const attachmentPath = $('#mailForm').find('td[name=mailRefertoAllegato]').text().trim();
+	const normalizedAttachmentPath = attachmentPath.replace(/[\\/]/g, '\\');
+	const absoluteAttachmentPath = /^[A-Za-z]:\\|^\\\\/.test(normalizedAttachmentPath)
+		? normalizedAttachmentPath
+		: String(refertiConfig.root).replace(/[\\/]+$/, '').replace(/\//g, '\\')
+			+ '\\' + normalizedAttachmentPath.replace(/^\\+/, '');
+	navigator.clipboard.writeText(absoluteAttachmentPath).catch(error => {
+		console.error('Impossibile copiare il percorso del PDF:', error);
+	});
 	let emailPopup = window.open(
-		"https://outlook.office.com/mail/deeplink/compose?to=" + $('#mailForm').find('td[name=mailRefertoTo]').text() + 
+		"https://outlook.office.com/mail/deeplink/compose?to=" + encodeURIComponent($('#mailForm').find('td[name=mailRefertoTo]').text()) +
 		"&subject=" + encodeURIComponent( $('#mailForm').find('td[name=mailRefertoSoggetto]').text() ) +
 		"&body=" + encodeURIComponent( $('#mailForm').find('td[name=mailRefertoMessaggio]').html() ).replaceAll('<br>','%0A'),
 		"eMailPopup",

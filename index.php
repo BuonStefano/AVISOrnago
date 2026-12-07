@@ -362,24 +362,23 @@ $(function() {
 		const prenotazioni = alasql.query(
 			"SELECT ROW_NUMBER() OVER () AS recid,* from `prenotazioni` ORDER by `Orario`, `Struttura`, `Slot`"
 		);
-		window.AVIS.donatori = Object.entries(dataSet['donatori.anagrafica'] || {}).map(function([key, rec]) {
-			return {
-				codiceFiscale: rec['Codice fiscale'] || key,
-				cognome: rec['Cognome'] || '',
-				nome: rec['Nome'] || '',
-				dataNascita: rec['Data nascita'] || '',
-				statoAssociativo: rec['Stato associativo'] || ''
-			};
-		});
+		/*
+		const sospensioni = alasql.query(
+			"SELECT ROW_NUMBER() OVER () AS recid,* from `sospensioni` ORDER BY `Data fine prevista`"
+		);
+		/*/
+		window.AVIS.donatori = dataSet['donatori.anagrafica'];
 		window.AVIS.sospensioni = dataSet['donatori.sospensioni'];
 		window.AVIS.annotazioni = dataSet['donatori.annotazioni'];
 		window.AVIS.donazioni = donazioni;
 		window.AVIS.prenotazioni = prenotazioni;
+		//-- window.AVIS.sospensioni = sospensioni;
 		console.log('window', window);
 		[
 			[gridDonatori, combinedRecords],
 			[gridDonazioni, donazioni],
 			[gridPrenotazioni, prenotazioni],
+			//-- [gridSospensioni, sospensioni],
 		].forEach(function([grid, records]) {
 			console.log(grid, records)
 			grid.records = records;
@@ -422,11 +421,13 @@ $(function() {
 		<li><a href='#tabDonatori'>Donatori</a></li>
 		<li><a href='#tabDonazioni'>Donazioni</a></li>
 		<li><a href='#tabPrenotazioni'>Prenotazioni</a></li>
+		<li><a href='#tabSospensioni'>Sospensioni</a></li>
 		<li><a href='#tabReferti'>Referti</a></li>
 	</ul>
 	<div id='tabDonatori'><div id='gridDonatori' class='data-browser-grid'></div></div>
 	<div id='tabDonazioni'><div id='gridDonazioni' class='data-browser-grid'></div></div>
 	<div id='tabPrenotazioni'><div id='gridPrenotazioni' class='data-browser-grid'></div></div>
+	<div id='tabSospensioni'><div id='gridSospensioni' class='data-browser-grid'></div></div>
 	<div id='tabReferti'></div>
 </div>
 </body>

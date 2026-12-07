@@ -8,6 +8,6 @@ $config = array(
         'PLAIN.PATH' => "data/referti/plain/"
     ],
     'PDF.OWNER.PASSWORD' => 'Comunale123',
-    'QPDF.PATH' => 'bin/qpdf/qpdf.exe',
+    'QPDF.PATH' => 'bin/qpdf/bin/qpdf.exe',
 );
 ?>
