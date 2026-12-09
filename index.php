@@ -205,6 +205,7 @@ $(function() {
 					"`Sesso` STRING, " +
 					"`Sospeso` BOOLEAN, " +
 					"`Stato associativo` STRING, " +
+					"`Dimesso` BOOLEAN, " +
 					"`Telefono casa` STRING, " +
 					"`Telefono portatile` STRING, " +
 					"`Tessera` STRING, " +
@@ -216,36 +217,39 @@ $(function() {
 				")"
 			);
 			alasql.query("CREATE INDEX idx on `donatori` (`Cognome`, `Nome`, `Tessera`)")
-			let sql = "INSERT INTO donatori (`Cap`, `Codice fiscale`, `Cognome`, `Comune`, `Data dimissione`, `Data nascita`, `Data ultima donazione`, `Donazioni annullate`, `Donazioni non validate`, `Donazioni pregresse`, `Donazioni totale`, `Donazioni validate`, `EMail`, `Nome`, `Nome proprio`, `Provincia`, `Sesso`, `Sospeso`, `Stato associativo`, `Telefono casa`, `Telefono portatile`, `Tessera`, `Tessera sanitaria`, `Tipo dimissione`, `Tipo ultima donazione`, `Tot. validate`, `Via`) VALUES ";
+			let sql = "INSERT INTO donatori (`Cap`, `Codice fiscale`, `Cognome`, `Comune`, `Data dimissione`, `Data nascita`, `Data ultima donazione`, `Donazioni annullate`, `Donazioni non validate`, `Donazioni pregresse`, `Donazioni totale`, `Donazioni validate`, `EMail`, `Nome`, `Nome proprio`, `Provincia`, `Sesso`, `Sospeso`, `Stato associativo`, `Dimesso`, `Telefono casa`, `Telefono portatile`, `Tessera`, `Tessera sanitaria`, `Tipo dimissione`, `Tipo ultima donazione`, `Tot. validate`, `Via`) VALUES ";
 			Object.values(dataSet['donatori.anagrafica']).forEach(function(rec, index) {
 				if (index > 0) sql += ", ";
-				sql += "('" + escape(rec['Cap']) + "', " + 
-					"'" + escape(rec['Codice fiscale']) + "', " +
-					"'" + escape(rec['Cognome']) + "', " +
-					"'" + escape(rec['Comune']) + "', "+
-					"'" + alasql.formatDate(rec['Data dimissione'], 'YYYY-MM-DD') + "', " +
-					"'" + alasql.formatDate(rec['Data nascita'], 'YYYY-MM-DD') + "', " +
-					"'" + alasql.formatDate(rec['Data ultima donazione'], 'YYYY-MM-DD hh:mm:ss') + "', " +
-					"'" + escape(rec['Donazioni annullate']) + "', " +
-					"'" + escape(rec['Donazioni non validate']) + "', " +
-					"'" + escape(rec['Donazioni pregresse']) + "', " +
-					"'" + escape(rec['Donazioni totale']) + "', " +
-					"'" + escape(rec['Donazioni validate']) + "', " +
-					"'" + escape(rec['EMail']) + "', " +
-					"'" + escape(rec['Nome']) + "', " +
-					"'" + escape(rec['Nome proprio']) + "', " +
-					"'" + escape(rec['Provincia']) + "', " +
-					"'" + escape(rec['Sesso']) + "', " +	
-					"'" + (rec['Sospeso'] ? "Si" : "No") + "', " +
-					"'" + escape(rec['Stato associativo']) + "', " +
-					"'" + escape(rec['Telefono casa']) + "', " +
-					"'" + escape(rec['Telefono portatile']) + "', " +
-					"'" + escape(rec['Tessera']) + "', " +
-					"'" + escape(rec['Tessera sanitaria']) + "', " +
-					"'" + escape(rec['Tipo dimissione']) + "', " +
-					"'" + escape(rec['Tipo ultima donazione']) + "', " +
-					"'" + escape(rec['Tot. validate']) + "', " +
-					"'" + escape(rec['Via']) + "')";
+				sql += "(" +
+					"'" + escape(rec['Cap'])														+ "', " + 
+					"'" + escape(rec['Codice fiscale'])												+ "', " +
+					"'" + escape(rec['Cognome'])													+ "', " +
+					"'" + escape(rec['Comune'])														+ "', " +
+					"'" + alasql.formatDate(rec['Data dimissione'], 'YYYY-MM-DD')					+ "', " +
+					"'" + alasql.formatDate(rec['Data nascita'], 'YYYY-MM-DD')						+ "', " +
+					"'" + alasql.formatDate(rec['Data ultima donazione'], 'YYYY-MM-DD hh:mm:ss')	+ "', " +
+					"'" + escape(rec['Donazioni annullate'])										+ "', " +
+					"'" + escape(rec['Donazioni non validate'])										+ "', " +
+					"'" + escape(rec['Donazioni pregresse'])										+ "', " +
+					"'" + escape(rec['Donazioni totale'])											+ "', " +
+					"'" + escape(rec['Donazioni validate'])											+ "', " +
+					"'" + escape(rec['EMail'])														+ "', " +
+					"'" + escape(rec['Nome'])														+ "', " +
+					"'" + escape(rec['Nome proprio'])												+ "', " +
+					"'" + escape(rec['Provincia'])													+ "', " +
+					"'" + escape(rec['Sesso'])														+ "', " +	
+					"'" + (rec['Sospeso'] ? "Si" : "No")											+ "', " +
+					"'" + escape(rec['Stato associativo'])											+ "', " +
+					"'" + (rec['Stato associativo'].includes("DIMESSO") ? "Si" : "No")				+ "', " +
+					"'" + escape(rec['Telefono casa'])												+ "', " +
+					"'" + escape(rec['Telefono portatile'])											+ "', " +
+					"'" + escape(rec['Tessera'])													+ "', " +
+					"'" + escape(rec['Tessera sanitaria'])											+ "', " +
+					"'" + escape(rec['Tipo dimissione'])											+ "', " +
+					"'" + escape(rec['Tipo ultima donazione'])										+ "', " +
+					"'" + escape(rec['Tot. validate'])												+ "', " +
+					"'" + escape(rec['Via'])														+ "'" +
+				")";
 			})
 			alasql.query(sql)
 		}
@@ -404,9 +408,11 @@ $(function() {
 			"SELECT ROW_NUMBER() OVER () AS recid,* from `prenotazioni` ORDER by `Orario`, `Struttura`, `Slot`"
 		);
 		const sospensioni = alasql.query(
-			"SELECT ROW_NUMBER() OVER () AS recid, `sospensioni`.*, `donatori`.* " +
+			"SELECT ROW_NUMBER() OVER () AS recid, " + 
+			"`donatori`.`Cognome`, `donatori`.`Nome`, `donatori`.`Data nascita`, " +
+			"`sospensioni`.* " +
 			"FROM `sospensioni`,`donatori` " +
-			"WHERE `sospensioni`.`Codice fiscale` = `donatori`.`Codice fiscale` " +
+			"WHERE `donatori`.`Dimesso` = 'No' AND `sospensioni`.`Codice fiscale` = `donatori`.`Codice fiscale` " +
 			"ORDER BY `Data fine prevista`"
 		);
 		window.AVIS.donatori = dataSet['donatori.anagrafica'];

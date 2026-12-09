@@ -1,0 +1,1 @@
+"C:\Users\stefano radaelli\portable\php-8.6.0\php.exe" -S localhost:8080
