@@ -88,7 +88,6 @@ const stato = document.getElementById('stato');
 let gridsByTab = {};
 
 $(function() {
-	console.log('read xls files')
 	const gridDonatori = new w2grid({
 		name: 'gridDonatori',
 		show: {
@@ -116,6 +115,15 @@ $(function() {
 		box: '#gridPrenotazioni',
 		records: []
 	})
+	const gridSospensioni = new w2grid({
+		name: 'gridSospensioni',
+		show: {
+			toolbar: true,
+			selectColumn: true
+		},
+		box: '#gridSospensioni',
+		records: []
+	})
 	gridsByTab = {
 		tabDonatori: gridDonatori,
 		tabDonazioni: gridDonazioni,
@@ -124,6 +132,7 @@ $(function() {
 	gridDonatori.lock('Get remote data...', true)
 	gridDonazioni.lock('Get remote data...', true)
 	gridPrenotazioni.lock('Get remote data...', true)
+	gridSospensioni.lock('Get remote data...', true)
 	$.ajax({
 		url: 'php/scanXlsFiles.php',
 		dataType: 'json',
@@ -137,9 +146,9 @@ $(function() {
 				gridDonatori.lock("Parse file " + fileName + "...", true)
 				gridDonazioni.lock("Parse file " + fileName + "...", true)
 				gridPrenotazioni.lock("Parse file " + fileName + "...", true)
+				gridSospensioni.lock("Parse file " + fileName + "...", true)
 			}, 100)
 			try {
-				console.log(`Lettura di ${fileName}...`);
 				const workbook = XLSX.read(files[fileName], { type: 'base64' });
 				const data = importWorkbook(workbook);
 				if (data.type == null) {
@@ -169,6 +178,7 @@ $(function() {
 			gridDonatori.lock("Fill table donatori", true)
 			gridDonazioni.lock("Fill table donazioni", true)
 			gridPrenotazioni.lock("Fill table prenotazioni", true)
+			gridSospensioni.lock("Fill table sospensioni", true)
 		}, 100)
 		/**
 		 * Prepare table 'donatori' with all the data from 'donatori.anagrafica'
@@ -239,6 +249,37 @@ $(function() {
 			})
 			alasql.query(sql)
 		}
+		if (dataSet['donatori.sospensioni']) {
+			if (!dataSet['donatori.anagrafica']) {
+				console.warn('Impossibile abbinare le sospensioni: anagrafica donatori assente.');
+			} else {
+				alasql.query(
+					"CREATE TABLE `sospensioni` (" +
+						"`Codice fiscale` STRING, " +
+						"`Data inizio` DATE, " +
+						"`Data fine` DATE, " +
+						"`Data fine prevista` DATE, " +
+						"`Nota sospensione` STRING, " +
+						"PRIMARY KEY (`Codice fiscale`, `Data inizio`)" +
+					")"
+				);
+				Object.values(dataSet['donatori.sospensioni']).forEach(function(rec, index) {
+					const codiceFiscale = matchDonatore(rec, dataSet);
+					rec['Codice fiscale'] = (codiceFiscale ? codiceFiscale : "NA");
+					if (rec['Codice fiscale'] == "NA") {
+						console.warn("Codice fiscale non rilevato", rec);
+					}
+					alasql.query("INSERT IGNORE INTO `sospensioni` (`Codice fiscale`, `Data inizio`, `Data fine`, `Data fine prevista`, `Nota sospensione`) VALUES (" +
+						"'" + escape(rec['Codice fiscale']) + "', " +
+						"'" + alasql.formatDate(rec['Data inizio'], 'YYYY-MM-DD') + "', " +
+						"'" + alasql.formatDate(rec['Data fine'], 'YYYY-MM-DD') + "', " +
+						"'" + alasql.formatDate(rec['Data fine prevista'], 'YYYY-MM-DD') + "', " +
+						"'" + escape(rec['Note sospensione']) + "'" +
+					")")
+				})
+			}
+		}
+
 		/**
 		 * Prepare table 'donazioni' with all the data from 'donazioni'
 		 */
@@ -362,25 +403,24 @@ $(function() {
 		const prenotazioni = alasql.query(
 			"SELECT ROW_NUMBER() OVER () AS recid,* from `prenotazioni` ORDER by `Orario`, `Struttura`, `Slot`"
 		);
-		/*
 		const sospensioni = alasql.query(
-			"SELECT ROW_NUMBER() OVER () AS recid,* from `sospensioni` ORDER BY `Data fine prevista`"
+			"SELECT ROW_NUMBER() OVER () AS recid, `sospensioni`.*, `donatori`.* " +
+			"FROM `sospensioni`,`donatori` " +
+			"WHERE `sospensioni`.`Codice fiscale` = `donatori`.`Codice fiscale` " +
+			"ORDER BY `Data fine prevista`"
 		);
-		/*/
 		window.AVIS.donatori = dataSet['donatori.anagrafica'];
 		window.AVIS.sospensioni = dataSet['donatori.sospensioni'];
 		window.AVIS.annotazioni = dataSet['donatori.annotazioni'];
 		window.AVIS.donazioni = donazioni;
 		window.AVIS.prenotazioni = prenotazioni;
-		//-- window.AVIS.sospensioni = sospensioni;
-		console.log('window', window);
+		window.AVIS.sospensioni = sospensioni;
 		[
 			[gridDonatori, combinedRecords],
 			[gridDonazioni, donazioni],
 			[gridPrenotazioni, prenotazioni],
-			//-- [gridSospensioni, sospensioni],
+			[gridSospensioni, sospensioni],
 		].forEach(function([grid, records]) {
-			console.log(grid, records)
 			grid.records = records;
 			grid.setColumns();
 			grid.autoAdjustColumnsWidth();
@@ -392,6 +432,7 @@ $(function() {
 			gridDonatori.unlock();
 			gridDonazioni.unlock();
 			gridPrenotazioni.unlock();
+			gridSospensioni.unlock();
 		}, 100)
 	}).fail(function(xhr, status, error) {
 		console.error('Impossibile caricare i file Excel:', status, error);
