@@ -152,7 +152,7 @@ $(function() {
 				const workbook = XLSX.read(files[fileName], { type: 'base64' });
 				const data = importWorkbook(workbook);
 				if (data.type == null) {
-					console.warn(`Formato non riconosciuto: ${fileName}`);
+					console.warn(`Formato non riconosciuto: ${fileName}`, data);
 					failed++;
 				} else {
 					if (data.type == "donatori.anagrafica") {
@@ -160,6 +160,8 @@ $(function() {
 					} else if (data.type == "donatori.annotazioni")	{
 						dataSet[data.type] = data.records
 					} else if (data.type == "donatori.sospensioni")	{
+						dataSet[data.type] = data.records
+					} else if (data.type == "comuni")	{
 						dataSet[data.type] = data.records
 					} else {
 						if (!dataSet[data.type]) dataSet[data.type] = []
@@ -192,6 +194,8 @@ $(function() {
 					"`Comune` STRING, " +
 					"`Data dimissione` DATE, " +
 					"`Data nascita` DATE, " +
+					"`Comune Nascita` STRING, " +
+					"`Provincia Nascita` STRING, " +
 					"`Data ultima donazione` DATETIME, " +
 					"`Donazioni annullate` NUMBER, " +
 					"`Donazioni non validate` NUMBER, " +
@@ -217,9 +221,10 @@ $(function() {
 				")"
 			);
 			alasql.query("CREATE INDEX idx on `donatori` (`Cognome`, `Nome`, `Tessera`)")
-			let sql = "INSERT INTO donatori (`Cap`, `Codice fiscale`, `Cognome`, `Comune`, `Data dimissione`, `Data nascita`, `Data ultima donazione`, `Donazioni annullate`, `Donazioni non validate`, `Donazioni pregresse`, `Donazioni totale`, `Donazioni validate`, `EMail`, `Nome`, `Nome proprio`, `Provincia`, `Sesso`, `Sospeso`, `Stato associativo`, `Dimesso`, `Telefono casa`, `Telefono portatile`, `Tessera`, `Tessera sanitaria`, `Tipo dimissione`, `Tipo ultima donazione`, `Tot. validate`, `Via`) VALUES ";
+			let sql = "INSERT INTO donatori (`Cap`, `Codice fiscale`, `Cognome`, `Comune`, `Data dimissione`, `Data nascita`, `Comune nascita`, `Provincia nascita`, `Data ultima donazione`, `Donazioni annullate`, `Donazioni non validate`, `Donazioni pregresse`, `Donazioni totale`, `Donazioni validate`, `EMail`, `Nome`, `Nome proprio`, `Provincia`, `Sesso`, `Sospeso`, `Stato associativo`, `Dimesso`, `Telefono casa`, `Telefono portatile`, `Tessera`, `Tessera sanitaria`, `Tipo dimissione`, `Tipo ultima donazione`, `Tot. validate`, `Via`) VALUES ";
 			Object.values(dataSet['donatori.anagrafica']).forEach(function(rec, index) {
 				if (index > 0) sql += ", ";
+				const comuneIstat = rec['Codice fiscale'].slice(-5, -1)
 				sql += "(" +
 					"'" + escape(rec['Cap'])														+ "', " + 
 					"'" + escape(rec['Codice fiscale'])												+ "', " +
@@ -227,6 +232,8 @@ $(function() {
 					"'" + escape(rec['Comune'])														+ "', " +
 					"'" + alasql.formatDate(rec['Data dimissione'], 'YYYY-MM-DD')					+ "', " +
 					"'" + alasql.formatDate(rec['Data nascita'], 'YYYY-MM-DD')						+ "', " +
+					"'" + escape(dataSet['comuni'][comuneIstat] ? dataSet['comuni'][comuneIstat]['Comune'] : comuneIstat)			+ "', " +
+					"'" + escape(dataSet['comuni'][comuneIstat] ? dataSet['comuni'][comuneIstat]['Provincia'] : comuneIstat)		+ "', " +
 					"'" + alasql.formatDate(rec['Data ultima donazione'], 'YYYY-MM-DD hh:mm:ss')	+ "', " +
 					"'" + escape(rec['Donazioni annullate'])										+ "', " +
 					"'" + escape(rec['Donazioni non validate'])										+ "', " +
@@ -388,7 +395,9 @@ $(function() {
 			")";
 		const combinedRecords = alasql.query(
 			"SELECT ROW_NUMBER() OVER () AS recid, " +
-			"d.`Cognome`, d.`Nome`, d.`Nome proprio`, d.`Tessera`, d.`Stato associativo`, d.`Donazioni totale` AS `Donazioni Totale`, " +
+			"d.`Cognome`, d.`Nome`, d.`Nome proprio`, d.`Tessera`, d.`Stato associativo`, " +
+			"CASE WHEN d.`Stato associativo` LIKE '%DIMESSO' THEN 'Si' ELSE 'No' END AS Dimesso, " +
+			"d.`Donazioni totale` AS `Donazioni Totale`, " +
 			"formatDate(d.`Data nascita`) AS `Data nascita`, " +
 			"d.`Via`, d.`Comune`, d.`Cap`, d.`Provincia`, d.`Telefono portatile`, d.`EMail`, " +
 			"formatDate(p.`Orario`, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }) AS `Data ultima prenotazione`, p.`Struttura` AS `Struttura prenotazione`, " +
@@ -431,10 +440,17 @@ $(function() {
 			grid.setColumns();
 			grid.autoAdjustColumnsWidth();
 			grid.toolbarButton();
-			grid.setSearches();
+			//-- grid.setSearches(searchList);
 			grid.refresh();
 		});
 		setTimeout(function() {
+			gridDonatori.searches = [
+				{ field:'Cognome', text:'Cognome', type:'text', operator:'contains' },
+				{ field:'Nome', text:'Nome', type:'text', operator:'contains' },
+				{ field:'Dimesso', text:'Dimesso', type:'list', options: { items:['Si','No'] } },
+				{ field:'Stato associativo', text:'Stato associativo', type:'list', options: { items:['EFFETTIVO','CANDIDATO DONATORE','ASPIRANTE DONATORE'] } },
+			]
+			gridDonatori.refresh();
 			gridDonatori.unlock();
 			gridDonazioni.unlock();
 			gridPrenotazioni.unlock();
