@@ -225,6 +225,7 @@ $(function() {
 			Object.values(dataSet['donatori.anagrafica']).forEach(function(rec, index) {
 				if (index > 0) sql += ", ";
 				const comuneIstat = rec['Codice fiscale'].slice(-5, -1)
+				const luogoNascita = dataSet['comuni'][comuneIstat]
 				sql += "(" +
 					"'" + escape(rec['Cap'])														+ "', " + 
 					"'" + escape(rec['Codice fiscale'])												+ "', " +
@@ -232,8 +233,8 @@ $(function() {
 					"'" + escape(rec['Comune'])														+ "', " +
 					"'" + alasql.formatDate(rec['Data dimissione'], 'YYYY-MM-DD')					+ "', " +
 					"'" + alasql.formatDate(rec['Data nascita'], 'YYYY-MM-DD')						+ "', " +
-					"'" + escape(dataSet['comuni'][comuneIstat] ? dataSet['comuni'][comuneIstat]['Comune'] : comuneIstat)			+ "', " +
-					"'" + escape(dataSet['comuni'][comuneIstat] ? dataSet['comuni'][comuneIstat]['Provincia'] : comuneIstat)		+ "', " +
+					"'" + escape(luogoNascita ? luogoNascita['Comune'] : comuneIstat)				+ "', " +
+					"'" + escape(luogoNascita ? luogoNascita['Provincia'] : comuneIstat)			+ "', " +
 					"'" + alasql.formatDate(rec['Data ultima donazione'], 'YYYY-MM-DD hh:mm:ss')	+ "', " +
 					"'" + escape(rec['Donazioni annullate'])										+ "', " +
 					"'" + escape(rec['Donazioni non validate'])										+ "', " +
@@ -393,31 +394,35 @@ $(function() {
 			"	WHERE d2.`Codice fiscale` = d1.`Codice fiscale` " +
 			"	AND d2.`Orario` > d1.`Orario`" +
 			")";
+		const sospensioniSql = "SELECT `Codice fiscale`, `Data inizio`, `Data fine`, `Data fine prevista`, `Nota sospensione` from `sospensioni`"
 		const combinedRecords = alasql.query(
 			"SELECT ROW_NUMBER() OVER () AS recid, " +
 			"d.`Cognome`, d.`Nome`, d.`Nome proprio`, d.`Tessera`, d.`Stato associativo`, " +
 			"CASE WHEN d.`Stato associativo` LIKE '%DIMESSO' THEN 'Si' ELSE 'No' END AS Dimesso, " +
+			"CASE WHEN s.`Data inizio` <> '' THEN 'Si' ELSE 'No' END AS Sospeso, " +
 			"d.`Donazioni totale` AS `Donazioni Totale`, " +
 			"formatDate(d.`Data nascita`) AS `Data nascita`, " +
-			"d.`Via`, d.`Comune`, d.`Cap`, d.`Provincia`, d.`Telefono portatile`, d.`EMail`, " +
-			"formatDate(p.`Orario`, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }) AS `Data ultima prenotazione`, p.`Struttura` AS `Struttura prenotazione`, " +
-			"p.`Tipo` AS `Tipo prenotazione`, " +
-			"formatDate(l.`Orario`, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) AS `Data ultima donazione registrata`, l.`Struttura` AS `Struttura ultima donazione`, " +
-			"l.`Tipo` AS `Tipo ultima donazione registrata` " +
+			"d.`Comune nascita` + ' (' + d.`Provincia nascita` + ')' as `Comune nascita`, " +
+			"d.`Via` + ', ' + d.`Comune` + ' (' + d.`Provincia` + ')' as `Indirizzo`, " +
+			"d.`Telefono portatile`, d.`EMail`, " +
+			"formatDate(p.`Orario`, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }) + ' (' + p.`Tipo` + ' c/o ' + p.`Struttura` + ')' as `Ultima prenotazione`, " +
+			"formatDate(l.`Orario`, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) + ' (' + l.`Tipo` + ' c/o ' + l.`Struttura` + ')' as `Ultima donazione`, " +
+			"s.`Data inizio`, s.`Data fine`, s.`Data fine prevista`, s.`Nota sospensione`" +
 			"FROM `donatori` AS d " +
 			"LEFT JOIN (" + prenotazioneRecente + ") AS p " +
 			"ON d.`Codice fiscale` = p.`Codice fiscale` " +
 			"LEFT JOIN (" + ultimaDonazione + ") AS l " +
-			"ON d.`Codice fiscale` = l.`Codice fiscale`"
+			"ON d.`Codice fiscale` = l.`Codice fiscale`" + 
+			"LEFT JOIN (" + sospensioniSql + ") AS s " +
+			"ON d.`Codice fiscale` = s.`Codice fiscale`"
 		);
 		const donazioni = alasql.query(
 			"SELECT ROW_NUMBER() OVER () AS recid, * from `donazioni` order by `Orario`,`Struttura`,`Codice fiscale`"
 		);
 		const prenotazioni = alasql.query(
-			"SELECT ROW_NUMBER() OVER () AS recid,* from `prenotazioni` ORDER by `Orario`, `Struttura`, `Slot`"
+			"SELECT ROW_NUMBER() OVER () AS recid, * from `prenotazioni` ORDER by `Orario`, `Struttura`, `Slot`"
 		);
-		const sospensioni = alasql.query(
-			"SELECT ROW_NUMBER() OVER () AS recid, " + 
+		const sospensioni = alasql.query("SELECT ROW_NUMBER() OVER () AS recid, " + 
 			"`donatori`.`Cognome`, `donatori`.`Nome`, `donatori`.`Data nascita`, " +
 			"`sospensioni`.* " +
 			"FROM `sospensioni`,`donatori` " +
@@ -437,19 +442,55 @@ $(function() {
 			[gridSospensioni, sospensioni],
 		].forEach(function([grid, records]) {
 			grid.records = records;
-			grid.setColumns();
+			//-- grid.setColumns();
 			grid.autoAdjustColumnsWidth();
 			grid.toolbarButton();
 			//-- grid.setSearches(searchList);
 			grid.refresh();
 		});
 		setTimeout(function() {
+			gridDonatori.columns = [
+				{ field:"Cognome",				text:"Cognome",				columnid:0, frozen:true },
+				{ field:"Nome",					text:"Nome",				columnid:1, frozen:true },
+				{ field:"Nome proprio",			text:"Nome proprio",		columnid:2, frozen:true },
+				{ field:"Stato associativo",	text:"Stato associativo",	columnid:3, frozen:true },
+				{ field:"Tessera",				text:"Tessera",				columnid:4 },
+				{ field:"Dimesso",				text:"Dimesso",				columnid:5 },
+				{ field:"Sospeso",				text:"Sospeso",				columnid:6 },
+				{ field:"Donazioni Totale",		text:"Totale donazioni",	columnid:7 },
+				{ field:"Data nascita",			text:"Data nascita",		columnid:8 },
+				{ field:"Comune nascita",		text:"Comune nascita",		columnid:9 },
+				{ field:"Indirizzo",			text:"Indirizzo",			columnid:10 },
+				{ field:"Telefono portatile",	text:"Telefono",			columnid:11 },
+				{ field:"EMail",				text:"EMail",				columnid:12 },
+				{ field:"Ultima prenotazione",	text:"Ultima prenotazione",	columnid:13 },
+				{ field:"Ultima donazione",		text:"Ultima donazione",	columnid:14 },
+				{ field:"Data inizio",			text:"Data inizio",			columnid:15 },
+				{ field:"Data fine",			text:"Data fine",			columnid:16 },
+				{ field:"Data fine prevista",	text:"Data fine prevista",	columnid:17 },
+				{ field:"Nota sospensione",		text:"Nota sospesione",		columnid:18 },
+			]
 			gridDonatori.searches = [
 				{ field:'Cognome', text:'Cognome', type:'text', operator:'contains' },
 				{ field:'Nome', text:'Nome', type:'text', operator:'contains' },
-				{ field:'Dimesso', text:'Dimesso', type:'list', options: { items:['Si','No'] } },
 				{ field:'Stato associativo', text:'Stato associativo', type:'list', options: { items:['EFFETTIVO','CANDIDATO DONATORE','ASPIRANTE DONATORE'] } },
+				{ field:'Dimesso', text:'Dimesso', type:'list', options: { items:['Si','No'] } },
+				{ field:'Sospeso', text:'Sospeso', type:'list', options: { items:['Si','No'] } },
 			]
+			gridDonatori.autoAdjustColumnsWidth()
+			gridDonatori.toolbar.add({
+				type:'menu', id: gridDonatori.name + '_toolbar_FilterMenu', text:'Filter', items: [
+					{ text: 'Effettivi', tag:'gridDonatori.applyFilter(\'EFFETTIVI\')' },
+					{ text: 'Sospesi', tag:'gridDonatori.applyFilter(\'SOSPESI\')' },
+					{ text: 'Aspiranti', tag:'gridDonatori.applyFilter(\'ASPIRANTI\')' },
+				]
+			})
+			console.log( gridDonatori )
+			/*
+			gridDonatori.prototype.applyFilter = function(p) {
+				alert('Param:' + p)
+			}
+			 */
 			gridDonatori.refresh();
 			gridDonatori.unlock();
 			gridDonazioni.unlock();
