@@ -367,7 +367,7 @@ $(function() {
 		 * Query table donatori, donazioni, prenotazioni
 		 */
 		const lastMonth = new Date();
-		//-- lastMonth.setDate(lastMonth.getDate() - 30);
+		lastMonth.setDate(lastMonth.getDate() - 30);
 		const prenotazioneRecente =
 			"SELECT p.* " +
 			"FROM `prenotazioni` AS p " +
@@ -397,9 +397,10 @@ $(function() {
 		const sospensioniSql = "SELECT `Codice fiscale`, `Data inizio`, `Data fine`, `Data fine prevista`, `Nota sospensione` from `sospensioni`"
 		const combinedRecords = alasql.query(
 			"SELECT ROW_NUMBER() OVER () AS recid, " +
-			"d.`Cognome`, d.`Nome`, d.`Nome proprio`, d.`Tessera`, d.`Stato associativo`, " +
+			"d.`Cognome`, d.`Nome`, d.`Nome proprio`, d.`Tessera`, d.`Stato associativo`, d.`Sesso`, " +
 			"CASE WHEN d.`Stato associativo` LIKE '%DIMESSO' THEN 'Si' ELSE 'No' END AS Dimesso, " +
 			"CASE WHEN s.`Data inizio` <> '' THEN 'Si' ELSE 'No' END AS Sospeso, " +
+			"CASE WHEN p.`Orario` <> '' THEN 'Si' ELSE 'No' END AS Prenotato, " +
 			"d.`Donazioni totale` AS `Donazioni Totale`, " +
 			"formatDate(d.`Data nascita`) AS `Data nascita`, " +
 			"d.`Comune nascita` + ' (' + d.`Provincia nascita` + ')' as `Comune nascita`, " +
@@ -407,6 +408,7 @@ $(function() {
 			"d.`Telefono portatile`, d.`EMail`, " +
 			"formatDate(p.`Orario`, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }) + ' (' + p.`Tipo` + ' c/o ' + p.`Struttura` + ')' as `Ultima prenotazione`, " +
 			"formatDate(l.`Orario`, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) + ' (' + l.`Tipo` + ' c/o ' + l.`Struttura` + ')' as `Ultima donazione`, " +
+			"daysSince(l.`Orario`) AS `Giorni ultima donazione`, " +
 			"s.`Data inizio`, s.`Data fine`, s.`Data fine prevista`, s.`Nota sospensione`" +
 			"FROM `donatori` AS d " +
 			"LEFT JOIN (" + prenotazioneRecente + ") AS p " +
@@ -450,25 +452,35 @@ $(function() {
 		});
 		setTimeout(function() {
 			gridDonatori.columns = [
-				{ field:"Cognome",				text:"Cognome",				columnid:0, frozen:true },
-				{ field:"Nome",					text:"Nome",				columnid:1, frozen:true },
-				{ field:"Nome proprio",			text:"Nome proprio",		columnid:2, frozen:true },
-				{ field:"Stato associativo",	text:"Stato associativo",	columnid:3, frozen:true },
-				{ field:"Tessera",				text:"Tessera",				columnid:4 },
-				{ field:"Dimesso",				text:"Dimesso",				columnid:5 },
-				{ field:"Sospeso",				text:"Sospeso",				columnid:6 },
-				{ field:"Donazioni Totale",		text:"Totale donazioni",	columnid:7 },
-				{ field:"Data nascita",			text:"Data nascita",		columnid:8 },
-				{ field:"Comune nascita",		text:"Comune nascita",		columnid:9 },
-				{ field:"Indirizzo",			text:"Indirizzo",			columnid:10 },
-				{ field:"Telefono portatile",	text:"Telefono",			columnid:11 },
-				{ field:"EMail",				text:"EMail",				columnid:12 },
-				{ field:"Ultima prenotazione",	text:"Ultima prenotazione",	columnid:13 },
-				{ field:"Ultima donazione",		text:"Ultima donazione",	columnid:14 },
-				{ field:"Data inizio",			text:"Data inizio",			columnid:15 },
-				{ field:"Data fine",			text:"Data fine",			columnid:16 },
-				{ field:"Data fine prevista",	text:"Data fine prevista",	columnid:17 },
-				{ field:"Nota sospensione",		text:"Nota sospesione",		columnid:18 },
+				{ field:"Cognome",					text:"Cognome",				sortable: true,  frozen:true },
+				{ field:"Nome",						text:"Nome",				sortable: true,  frozen:true },
+				{ field:"Nome proprio",				text:"Nome proprio",		sortable: true,  frozen:true },
+				{ field:"Stato associativo",		text:"Stato associativo",	sortable: true,  frozen:true },
+				{ field:"Sesso",					text:"Sesso",				sortable: true, },
+				{ field:"Tessera",					text:"Tessera",				sortable: true, },
+				{ field:"Dimesso",					text:"Dimesso",				sortable: true, },
+				{ field:"Sospeso",					text:"Sospeso",				sortable: true, },
+				{ field:"Prenotato",				text:"Prenotato",			sortable: true, },
+				{ field:"Donazioni Totale",			text:"Totale donazioni",	sortable: true, },
+				{ field:"Data nascita",				text:"Data nascita",		sortable: true, },
+				{ field:"Comune nascita",			text:"Comune nascita",		sortable: true, },
+				{ field:"Indirizzo",				text:"Indirizzo",			sortable: true, },
+				{ field:"Telefono portatile",		text:"Telefono",			sortable: true, },
+				{ field:"EMail",					text:"EMail",				sortable: true, },
+				{ field:"Ultima prenotazione",		text:"Ultima prenotazione",	sortable: true, },
+				{ field:"Ultima donazione",			text:"Ultima donazione",	sortable: true, },
+				{ field:"Giorni ultima donazione",	text:"Giorni dall'ultima donazione", sortable: true },
+				{ field:"Data inizio",				text:"Data inizio",			sortable: true, },
+				{ field:"Data fine",				text:"Data fine",			sortable: true, },
+				{ field:"Data fine prevista",		text:"Data fine prevista",	sortable: true, },
+				{ field:"Nota sospensione",			text:"Nota sospesione",		sortable: true, },
+			]
+			gridDonatori.columns.forEach(function(column) {
+				if (!column.editable) column.editable = {};
+			});
+			gridDonatori.sortData = [
+				{ field: 'Cognome', direction: 'asc' },
+				{ field: 'Nome', direction: 'asc' }
 			]
 			gridDonatori.searches = [
 				{ field:'Cognome', text:'Cognome', type:'text', operator:'contains' },
@@ -476,21 +488,43 @@ $(function() {
 				{ field:'Stato associativo', text:'Stato associativo', type:'list', options: { items:['EFFETTIVO','CANDIDATO DONATORE','ASPIRANTE DONATORE'] } },
 				{ field:'Dimesso', text:'Dimesso', type:'list', options: { items:['Si','No'] } },
 				{ field:'Sospeso', text:'Sospeso', type:'list', options: { items:['Si','No'] } },
+				{ field:'Prenotato', text:'Prenotato', type:'list', options: { items:['Si','No'] } },
 			]
 			gridDonatori.autoAdjustColumnsWidth()
 			gridDonatori.toolbar.add({
 				type:'menu', id: gridDonatori.name + '_toolbar_FilterMenu', text:'Filter', items: [
-					{ text: 'Effettivi', tag:'gridDonatori.applyFilter(\'EFFETTIVI\')' },
-					{ text: 'Sospesi', tag:'gridDonatori.applyFilter(\'SOSPESI\')' },
-					{ text: 'Aspiranti', tag:'gridDonatori.applyFilter(\'ASPIRANTI\')' },
+					{ text: 'Tutti', tag:'w2ui.gridDonatori.applyFilter(\'TUTTI\')' },
+					{ text: 'Effettivi', tag:'w2ui.gridDonatori.applyFilter(\'EFFETTIVI\')' },
+					{ text: 'Sospesi', tag:'w2ui.gridDonatori.applyFilter(\'SOSPESI\')' },
+					{ text: 'Aspiranti', tag:'w2ui.gridDonatori.applyFilter(\'ASPIRANTI\')' },
+					{ text: 'Contattabile', tag:'w2ui.gridDonatori.applyFilter(\'CONTATTABILE\')' },
 				]
 			})
-			console.log( gridDonatori )
-			/*
-			gridDonatori.prototype.applyFilter = function(p) {
-				alert('Param:' + p)
+			gridDonatori.applyFilter = function(filter) {
+				console.log('Applying filter:', filter);
+				let records = combinedRecords;
+				if (filter === 'EFFETTIVI') {
+					records = combinedRecords.filter(function(record) {
+						return record['Stato associativo'] === 'EFFETTIVO' && record['Sospeso'] === 'No' && record['Dimesso'] === 'No';
+					});
+				} else if (filter === 'SOSPESI') {
+					records = combinedRecords.filter(function(record) {
+						return record['Sospeso'] === 'Si' && record['Dimesso'] === 'No';
+					});
+				} else if (filter === 'ASPIRANTI') {
+					records = combinedRecords.filter(function(record) {
+						return record['Stato associativo'] === 'ASPIRANTE DONATORE' || record['Stato associativo'] === 'CANDIDATO DONATORE';
+					});
+				} else if (filter === 'CONTATTABILE') {
+					records = combinedRecords.filter(function(record) {
+						return record['Sospeso'] === 'No' && record['Dimesso'] === 'No' && record['Prenotato'] === 'No' && record['Giorni ultima donazione'] >= 180;
+					});
+				}
+				gridDonatori.records = records;
+				gridDonatori.localSort(false, true);
+				gridDonatori.refresh();
 			}
-			 */
+			gridDonatori.localSort(false, true);
 			gridDonatori.refresh();
 			gridDonatori.unlock();
 			gridDonazioni.unlock();
